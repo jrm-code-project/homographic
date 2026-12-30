@@ -18,7 +18,7 @@
 
 (defun exp-rat (rat)
   (cond ((minusp rat) (reciprocal (exp-rat (negate rat))))
-        ((<= rat 1/2) (reciprocal (%sqrt-lft-stream (reciprocal (exp-rat (* rat 2))))))
+        ((zerop rat) 1)
         ((> rat 2) (%square-lft-stream (exp-rat (/ rat 2))))
         (t (%exp-rat rat))))
 
@@ -101,21 +101,23 @@
       (log-lft-stream number)))
 
 (defun rat-pow (base exponent)
+  "Return BASE, a non-negative rational, raised to the rational EXPONENT.
+The integer part of EXPONENT is handled exactly, so that only a power
+between 0 and 1 has to be approximated."
   (check-type base (cl:rational 0 cl:*))
   (check-type exponent (cl:rational cl:* cl:*))
   (cond ((zerop base) (cond ((minusp exponent) (error 'division-by-zero))
                             ((zerop exponent) 1) ;; ?
                             (t 0)))
+        ((typep exponent 'integer) (cl:expt base exponent))
         ((< base 1) (reciprocal (rat-pow (reciprocal base) exponent)))
         ((= base 1) 1)
-        ((minusp exponent) (reciprocal (rat-pow base (negate exponent))))
-        ((zerop exponent) 1)
-        ((< exponent 1) (%rat-pow base exponent))
-        ((= exponent 1) base)
-        ((and (typep exponent 'integer)
-              (oddp exponent))
-         (* base (rat-pow base (- exponent 1))))
-        (t (rat-pow (square base) (/ exponent 2)))))
+        (t (multiple-value-bind (integer-part fraction) (floor exponent)
+             (* (cl:expt base integer-part)
+                ;; %RAT-POW converges slowly unless BASE is small.
+                (if (<= base 2)
+                    (%rat-pow base fraction)
+                    (exp-lft-stream (* fraction (log-rat base)))))))))
 
 (defmethod expt ((base cl:rational) (exponent single-float))
   (rat-pow base (rational exponent)))
@@ -271,80 +273,51 @@ and arguments such as 1/2 and 3 are likely to arise that way."
         ((> y x) (- pi/2 (atan-rat x y)))
         (t (%rat-atan (/ y x)))))
 
-(defun atan-lft-stream-rat (lft-stream-y x)
-  (lft-stream-minus-p
-   lft-stream-y
-   (lambda (lft-stream-y*)
-     (negate (atan-lft-stream-rat (negate lft-stream-y*) x)))
-   (lambda (lft-stream-y*)
-     (if (minusp x)
-         (- pi (atan-lft-stream-rat lft-stream-y (- x)))
-         (lft-stream-less-than-rat
-          lft-stream-y* x
-          (lambda (lft-stream-y**)
-            (%atan-lft-stream (/ lft-stream-y** x)))
-          (lambda (lft-stream-y**)
-            (- pi/2 (atan-rat-lft-stream x lft-stream-y**))))))))
+(defgeneric negative? (number)
+  (:documentation "True if NUMBER, a rational or an LFT-STREAM, is negative.
+Does not terminate for an infinite LFT-STREAM that is exactly zero.")
+  (:method ((number cl:rational))
+    (minusp number))
+  (:method ((number lft-stream))
+    (lft-stream-minus-p number (constantly t) (constantly nil))))
 
-(defun atan-rat-lft-stream (y lft-stream-x)
-  (if (minusp y)
-      (negate (atan-rat-lft-stream (- y) lft-stream-x))
-      (lft-stream-minus-p
-       lft-stream-x
-       (lambda (lft-stream-x*)
-         (- pi (atan-rat-lft-stream y (negate lft-stream-x*))))
-       (lambda (lft-stream-x*)
-         (lft-stream-less-than-rat
-          lft-stream-x* y
-          (lambda (lft-stream-x**)
-            (- pi/2 (atan-lft-stream-rat lft-stream-x** y)))
-          (lambda (lft-stream-x**)
-            (%atan-lft-stream (/ y lft-stream-x**))))))))
-          
 (defun atan-lft-stream (y x)
-  (lft-stream-minus-p
-   y
-   (lambda (y*)
-     (negate (atan-lft-stream (negate y*) x)))
-   (lambda (y*)
-     (lft-stream-minus-p
-      x
-      (lambda (x*)
-        (- pi (atan-lft-stream y* (negate x*))))
-      (lambda (x*)
-        (lft-stream-minus-p
-         (- y* x*)
-         (lambda (_)
-           (declare (ignore _))
-           (%atan-lft-stream (/ y* x*)))
-         (lambda (_)
-           (declare (ignore _))
-           (- pi/2 (atan-lft-stream x* y*)))))))))
+  "Return the angle of the point (X, Y).  X and Y are rationals or
+LFT-STREAMs, at least one of them an LFT-STREAM.
+
+In the first quadrant, use atan(r) = pi/4 + atan((r - 1)/(r + 1)) for
+r = Y/X.  This holds for all r >= 0, so there is no need to find out
+which of X and Y is larger, which would not terminate if they were equal."
+  (cond ((negative? y) (negate (atan-lft-stream (negate y) x)))
+        ((negative? x) (- pi (atan-lft-stream y (negate x))))
+        ((zerop y) 0)
+        ((zerop x) pi/2)
+        (t (+ pi/4 (atan-expression-tree (/ y x))))))
 
 (defmethod atan ((y lft-stream) &optional (x 1))
   (etypecase x
     (lft-stream (atan-lft-stream y x))
-    (single-float (atan-lft-stream-rat y (rational x)))
-    (double-float (atan-lft-stream-rat y (rational x)))
-    (cl:rational (atan-lft-stream-rat y x))))
+    (single-float (atan-lft-stream y (rational x)))
+    (double-float (atan-lft-stream y (rational x)))
+    (cl:rational (atan-lft-stream y x))))
 
 (defmethod atan ((y single-float) &optional (x 1))
   (etypecase x
-    (lft-stream (atan-rat-lft-stream (rational y) x))
+    (lft-stream (atan-lft-stream (rational y) x))
     (single-float (atan-rat (rational y) (rational x)))
     (double-float (atan-rat (rational y) (rational x)))
     (cl:rational (atan-rat (rational y) x))))
 
 (defmethod atan ((y double-float) &optional (x 1))
   (etypecase x
-    (lft-stream (atan-rat-lft-stream (rational y) x))
+    (lft-stream (atan-lft-stream (rational y) x))
     (single-float (atan-rat (rational y) (rational x)))
     (double-float (atan-rat (rational y) (rational x)))
     (cl:rational (atan-rat (rational y) x))))
 
 (defmethod atan ((y cl:rational) &optional (x 1))
   (etypecase x
-    (lft-stream (atan-rat-lft-stream y x))
+    (lft-stream (atan-lft-stream y x))
     (single-float (atan-rat y (rational x)))
     (double-float (atan-rat y (rational x)))
     (cl:rational (atan-rat y x))))
@@ -411,20 +384,27 @@ and arguments such as 1/2 and 3 are likely to arise that way."
   (let ((exp (exp x)))
     (funcall bilft exp exp)))
 
-(defmethod sinh (x)
-  (hyperbolic-function (make-bilft 1 0 0 -1
-                                   0 1 1  0) ; => #<BILFT (xy - 1)/(x + y)>
-                       x))
+;;; These need methods on CL:RATIONAL.  With only a default method, the
+;;; GENERIC-ARITHMETIC method on NUMBER would take rationals and return
+;;; floats.
+(macrolet ((define-hyperbolic (name &rest coefficients)
+             `(progn
+                (defmethod ,name ((x cl:rational))
+                  (hyperbolic-function (make-bilft ,@coefficients) x))
+                (defmethod ,name ((x lft-stream))
+                  (hyperbolic-function (make-bilft ,@coefficients) x)))))
 
-(defmethod cosh (x)
-  (hyperbolic-function (make-bilft 1 0 0 1
-                                   0 1 1 0) ; => #<BILFT (xy + 1)/(x + y)>
-                       x))
+  (define-hyperbolic sinh
+    1 0 0 -1
+    0 1 1  0) ; => #<BILFT (xy - 1)/(x + y)>
 
-(defmethod tanh (x)
-  (hyperbolic-function (make-bilft 1 0 0 -1
-                                   1 0 0 1) ; => #<BILFT (xy - 1)/(xy + 1)>
-                       x))
+  (define-hyperbolic cosh
+    1 0 0 1
+    0 1 1 0) ; => #<BILFT (xy + 1)/(x + y)>
+
+  (define-hyperbolic tanh
+    1 0 0 -1
+    1 0 0  1)) ; => #<BILFT (xy - 1)/(xy + 1)>
 
 (defmethod coth (x)
   (reciprocal (tanh x)))

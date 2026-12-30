@@ -294,3 +294,14 @@ the result back to an LFT-STREAM."
   (dolist (x '(1 -1 1/2 -1/3 99/100 1/1000))
     (is (close-to? (lft::lft-stream->double (lft::%tan-lft-stream (exact-stream x)))
                    (guarded-double (lft::%rat-tan x))))))
+
+;;; -------------------------------------------------------------------
+;;; A BILFT applied to a rational and an LFT-STREAM
+;;; -------------------------------------------------------------------
+
+(test funcall-bilft-on-rational-and-stream
+  ;; (2x + 3y)/1, which is not symmetric
+  (let ((bilft (make-bilft 0 2 3 0
+                           0 0 0 1)))
+    (is (close-to? 5.242640687119286d0 (guarded-double (funcall bilft 1/2 (sqrt 2)))))
+    (is (close-to? 4.328427124746190d0 (guarded-double (funcall bilft (sqrt 2) 1/2))))))

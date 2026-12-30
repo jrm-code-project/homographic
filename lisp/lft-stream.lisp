@@ -381,15 +381,23 @@ so it is safe to refine an exhausted stream any number of times."
   (:method ((number double-float))
     (->lft-stream (rational number))))
 
-;;; Reinhold Heckmann
+;;; If a^2 is near n, (ax + n)/(x + a) maps [0, infinity] into itself and
+;;; contracts it strongly towards its fixed point, the square root of n.
 (defun %sqrt-rat (p q)
-  (let ((diff (- p q)))
-    (labels ((rollover (num den)
-               (let ((d (+ (* 2 (- den num)) diff)))
-                 (if (> d 0)
-                     (cons-lft-stream lft-digit-low (rollover (* num 4) d))
-                     (cons-lft-stream lft-digit-high (rollover (- d) (* den 4)))))))
-      (cons-lft-stream lft-sign-positive (rollover p q)))))
+  "Return the square root of P/Q as an infinite LFT-STREAM.  P and Q must
+be positive integers, and P/Q must not be a perfect square.
+
+The square root of P/Q is that of PQ divided by Q.  The stream for the
+square root of PQ is circular, so it takes constant space.  Each term is
+worth at least 2.5 bits, and more the larger PQ is."
+  (let* ((n (* p q))
+         (floor (isqrt n))
+         (nearest (if (> (- n (* floor floor)) floor)
+                      (+ floor 1)
+                      floor)))
+    (funcall (lft-divide-by-rat q)
+             (circular-lft-stream (make-lft nearest n
+                                            1       nearest)))))
 
 (defun sqrt-rat (rat)
   "Return the square root of the non-negative rational RAT as an
@@ -406,7 +414,7 @@ would give an infinite stream, whose decimal digits never settle."
   (sqrt-rat number))
 
 (defun %exp-rat (x)
-  (check-type x (cl:rational (1/2) 2))
+  (check-type x (cl:rational (0) 2))
   (cons-lft-stream
    lft-sign-positive
    (cons-lft-stream

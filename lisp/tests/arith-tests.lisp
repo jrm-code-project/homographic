@@ -172,12 +172,12 @@ a double-float within EPSILON of the double-float EXPECTED."
   (is (= 1 (lft::sech 0))))
 
 (test hyperbolic-general
-  (is (approx= (sinh 1) 1.175201177597046d0))
-  (is (approx= (cosh 1) 1.5430806875228882d0))
-  (is (approx= (tanh 1) 0.7615941762924194d0))
+  (is (approx= (sinh 1) 1.1752011936438014d0))
+  (is (approx= (cosh 1) 1.5430806348152437d0))
+  (is (approx= (tanh 1) 0.7615941559557649d0))
   (is (approx= (atanh 1/2) 0.5493061443340548d0))
-  (is (approx= (lft::coth 1) 1.313035249710083d0))
-  (is (approx= (lft::csch 1) 0.8509181141853333d0)))
+  (is (approx= (lft::coth 1) 1.3130352854993315d0))
+  (is (approx= (lft::csch 1) 0.8509181282393216d0)))
 
 ;;; -------------------------------------------------------------------
 ;;; log-base
@@ -266,3 +266,55 @@ a double-float within EPSILON of the double-float EXPECTED."
   (is (equal "#<LFT-STREAM 2.>" (guarded (princ-to-string (sqrt 4)))))
   (is (equal "#<LFT-STREAM 0.75>" (guarded (princ-to-string (sqrt 9/16)))))
   (is (equal "#<LFT-STREAM 0.>" (guarded (princ-to-string (sqrt 0))))))
+
+;;; -------------------------------------------------------------------
+;;; ATAN: arguments that used to crash, hang, or have no method
+;;; -------------------------------------------------------------------
+
+(test atan-of-pi-over-3
+  ;; This used to exhaust the stack, killing SBCL on Windows.
+  (is (close-to? 0.808448792630022d0 (guarded-double (atan (/ lft:pi 3)))))
+  (is (close-to? -0.808448792630022d0 (guarded-double (atan (/ lft:pi -3))))))
+
+(test atan-of-equal-arguments
+  (is (close-to? 0.7853981633974483d0 (guarded-double (atan (sqrt 2) (sqrt 2)))))
+  (is (close-to? 0.7853981633974483d0
+                 (guarded-double (atan (exact-stream 1) (exact-stream 1)))))
+  (is (close-to? 0.7853981633974483d0 (guarded-double (asin (/ (sqrt 2) 2)))))
+  (is (close-to? 2.356194490192345d0 (guarded-double (acos (/ (sqrt 2) -2))))))
+
+(test atan-in-all-quadrants
+  (let ((numbers (list 0 1 -1 (exact-stream 0) (exact-stream 1) (exact-stream -2)
+                       (sqrt 2) (- (sqrt 3)))))
+    (dolist (y numbers)
+      (dolist (x numbers)
+        (let ((y-double (to-double y))
+              (x-double (to-double x)))
+          (unless (and (cl:zerop y-double) (cl:zerop x-double))
+            (is (close-to? (cl:atan y-double x-double)
+                           (guarded-double (atan y x))))))))))
+
+;;; -------------------------------------------------------------------
+;;; EXPT with large bases and exponents, EXP of small rationals, and
+;;; hyperbolic functions of rationals
+;;; -------------------------------------------------------------------
+
+(test rational-power-with-large-exponent
+  (is (close-to? 1448.1546878700494d0 (guarded-double (expt 2 21/2))))
+  (is (close-to? 316.22776601683796d0 (guarded-double (expt 10 5/2))))
+  (is (close-to? 2.682695795279726d0 (guarded-double (expt 1000 1/7))))
+  (is (close-to? 46.76537180435969d0 (guarded-double (expt 1/3 -7/2))))
+  (is (close-to? 0.0031622776601683794d0 (guarded-double (expt 10 -5/2)))))
+
+(test exp-of-small-rational
+  (is (close-to? 1.0010005001667084d0 (guarded-double (exp 1/1000))))
+  (is (close-to? 0.7165313105737893d0 (guarded-double (exp -1/3)))))
+
+(test hyperbolic-functions-of-rationals-are-exact
+  (is (of-type? 'lft-stream (sinh 1)))
+  (is (of-type? 'lft-stream (cosh 1/2)))
+  (is (of-type? 'lft-stream (tanh -1/3)))
+  (is (close-to? 1.1752011936438014d0 (guarded-double (sinh 1))))
+  (is (close-to? 1.1276259652063807d0 (guarded-double (cosh 1/2))))
+  (is (close-to? -0.32151273753163434d0 (guarded-double (tanh -1/3))))
+  (is (of-type? 'double-float (sinh 0.5d0))))

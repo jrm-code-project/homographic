@@ -193,6 +193,26 @@ that operand is exhausted."
                   :delayed-left x
                   :delayed-right (stream-delayed-cdr y))))
 
+(defun bilft-substitute-x (bilft numerator denominator)
+  "Return the LFT in y that results from substituting x =
+NUMERATOR/DENOMINATOR in BILFT.  DENOMINATOR may be zero, meaning x =
+infinity."
+  (check-type bilft bilft)
+  (check-type numerator integer)
+  (check-type denominator integer)
+  (flet ((coefficient (x-slot constant-slot)
+           (+ (* (slot-value bilft x-slot) numerator)
+              (* (slot-value bilft constant-slot) denominator))))
+    (make-lft (coefficient 'a 'c) (coefficient 'b 'd)
+              (coefficient 'e 'g) (coefficient 'f 'h))))
+
+;; A rational operand turns the BILFT into an LFT of the other operand.
+(defmethod funcall-bilft (bilft (x cl:rational) (y lft-stream))
+  (funcall (bilft-substitute-x bilft (numerator x) (denominator x)) y))
+
+(defmethod funcall-bilft (bilft (x lft-stream) (y cl:rational))
+  (funcall (bilft-substitute-x (transpose-bilft bilft) (numerator y) (denominator y)) x))
+
 (defun unfold-expression-tree-1 (left generate counter)
   (funcall (funcall generate counter)
            left
@@ -212,14 +232,18 @@ that operand is exhausted."
 ;;; The algorithms for unfolded expression trees were developed by
 ;;; Peter Potts.
 
-(defun %atan-lft-stream (lft-stream)
+(defun atan-expression-tree (u)
+  "Return the arctangent of (U - 1)/(U + 1) for a non-negative LFT-STREAM U."
   (unfold-expression-tree
    (make-bilft 1 1 -1 -1
                2 0  0  2)
-   (funcall (inverse-lft lft-sign-zero) lft-stream)
+   u
    (lambda (n)
      (make-bilft (+ (* 2 n) 1) n 0 (+ n 1)
                  (+ n 1)       0 n (+ (* 2 n) 1)))))
+
+(defun %atan-lft-stream (lft-stream)
+  (atan-expression-tree (funcall (inverse-lft lft-sign-zero) lft-stream)))
 
 (defun %exp-lft-stream (lft-stream)
   (unfold-expression-tree-1
@@ -270,19 +294,6 @@ that operand is exhausted."
    bilft-tan-root
    (funcall (inverse-lft lft-sign-zero) lft-stream)
    #'bilft-tan-node))
-
-(defun bilft-substitute-x (bilft numerator denominator)
-  "Return the LFT in y that results from substituting x =
-NUMERATOR/DENOMINATOR in BILFT.  DENOMINATOR may be zero, meaning x =
-infinity."
-  (check-type bilft bilft)
-  (check-type numerator integer)
-  (check-type denominator integer)
-  (flet ((coefficient (x-slot constant-slot)
-           (+ (* (slot-value bilft x-slot) numerator)
-              (* (slot-value bilft constant-slot) denominator))))
-    (make-lft (coefficient 'a 'c) (coefficient 'b 'd)
-              (coefficient 'e 'g) (coefficient 'f 'h))))
 
 (defun %rat-tan (x)
   "Return the tangent of the rational X, -1 <= X <= 1.

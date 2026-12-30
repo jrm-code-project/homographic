@@ -235,3 +235,14 @@ a double-float within EPSILON of the double-float EXPECTED."
 
 (test exact-stream-greater-than-rational
   (is (eq t (guarded (stream-greater-than? (exact-stream 5/2) 2)))))
+
+;;; -------------------------------------------------------------------
+;;; %SQRT-RAT against integer square roots
+;;; -------------------------------------------------------------------
+
+(test sqrt-rat-digits
+  ;; The first 61 digits of the root of P/Q are ISQRT(10^120 P/Q).
+  (dolist (rational '(2 3 5 7 99/100 101/100 1/3 10005 2/1000003))
+    (let ((scaled (guarded (lft::lft-stream-truncate
+                            (* (sqrt rational) (cl:expt 10 60))))))
+      (is (eql (isqrt (cl:floor (cl:* rational (cl:expt 10 120)))) scaled)))))
