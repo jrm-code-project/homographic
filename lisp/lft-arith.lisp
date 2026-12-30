@@ -9,6 +9,7 @@
 (defparameter pi/4 (/ pi 4))
 (defparameter pi/6 (/ pi 6))
 (defparameter pi/8 (/ pi 8))
+(defparameter log2 (%log-rat 2))
 
 (defmethod square ((number lft-stream))
   (funcall (make-bilft 1 0 0 0
@@ -116,14 +117,32 @@ exact rational halfway between two integers."
   (define-remainder mod floor)
   (define-remainder rem truncate))
 
-(defparameter *exp-rat-limit* 5000
-  "EXP-RAT halves arguments greater than this, because the time that
-%EXP-RAT takes to start grows faster than its argument.")
+(defun call-with-remainder (rat period receiver)
+  "Call RECEIVER with an integer K and with RAT - K PERIOD, an LFT-STREAM
+whose magnitude is less than PERIOD.  PERIOD is a positive LFT-STREAM, and
+RAT must be at least PERIOD, so that K is not zero.  K need not be the
+nearest integer to the quotient, so this always terminates."
+  (call-with-approximation
+   (/ rat period) 2
+   (lambda (quotient refined)
+     (declare (ignore refined))
+     (let ((k (values (round quotient))))
+       (funcall receiver k (- rat (* k period)))))))
+
+(defparameter *exp-rat-limit* 10000
+  "EXP-RAT subtracts a multiple of log(2) from arguments greater than this,
+because the time that %EXP-RAT takes to start grows faster than its
+argument.  Below the limit %EXP-RAT is the better choice: it is much faster
+at producing all the digits of a large result.")
 
 (defun exp-rat (rat)
   (cond ((minusp rat) (reciprocal (exp-rat (negate rat))))
         ((zerop rat) 1)
-        ((> rat *exp-rat-limit*) (%square-lft-stream (exp-rat (/ rat 2))))
+        ((> rat *exp-rat-limit*)
+         ;; exp(k log(2) + s) = 2^k exp(s)
+         (call-with-remainder rat log2
+                              (lambda (k remainder)
+                                (* (expt 2 k) (exp-lft-stream remainder)))))
         (t (%exp-rat rat))))
 
 ;;; EXP, LOG, TAN and ATAN of an LFT-STREAM.
@@ -174,8 +193,6 @@ RATIONAL-FUNCTION there as an LFT-STREAM.  Otherwise call RECEIVER with
 
 (defmethod exp ((number lft-stream))
   (exp-lft-stream number))
-
-(defparameter log2 (%log-rat 2))
 
 (defun log-rat (rat)
   (labels ((divide-down (rat powers-of-two)
@@ -390,21 +407,19 @@ Any argument from 1/3 to 5 will do, so the limits can overlap."
      (error "Cannot take the square root of a negative number."))
    #'sqrt-lft-stream))
 
-(defparameter *tan-rat-limit* 100
-  "TAN-RAT halves arguments greater than this, because the time that
-%RAT-TAN takes to start grows faster than its argument.")
+(defparameter *tan-rat-limit* 200
+  "TAN-RAT subtracts a multiple of pi from arguments greater than this,
+because the time that %RAT-TAN takes to start grows faster than its
+argument.")
 
 (defun tan-rat (rat)
   (cond ((< rat 0) (negate (tan-rat (- rat))))
         ((zerop rat) 0)
         ((<= rat *tan-rat-limit*) (%rat-tan rat))
-        (t
-         ;; (2 tan(x/2))/(1 - tan(x/2)^2)
-         (let ((tan-half (tan-rat (/ rat 2))))
-           (funcall (make-bilft 0  1 1 0
-                                -1 0 0 1)
-                    tan-half
-                    tan-half)))))
+        (t (call-with-remainder rat pi
+                                (lambda (k remainder)
+                                  (declare (ignore k))
+                                  (tan-lft-stream remainder))))))
 
 (defun tan-lft-stream (lft-stream &optional (n-bits *initial-approximation-bits*))
   "Return the tangent of LFT-STREAM, using

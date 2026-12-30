@@ -42,7 +42,7 @@ Layers, in load order (`linear-fractional-transformation.asd` lists explicit per
 2. `lft-stream.lisp`: `LFT-STREAM`, a real number as a lazy infinite composition of LFTs. Also holds the series/continued-fraction expansions for rational arguments (`%exp-rat`, `%log-rat`, `%rat-atan`, `ramanujan-pi-stream`).
 3. `binary-expression.lisp`: `BINARY-EXPRESSION`, a BILFT plus two delayed input streams, used whenever two streams are combined. Also Potts' expression trees for functions of a stream (`%exp-lft-stream` etc.), infinite trees of BILFTs. Only `%rat-tan` (which borrows the tangent tree) and the tests use them now; layer 5 has a faster method.
 4. `cf-stream.lisp`: `CF-STREAM`, continued-fraction coefficients, convertible to and from `LFT-STREAM`.
-5. `lft-arith.lisp`: user-facing `exp`, `log`, `expt`, trig and hyperbolic functions, comparison and integer division (`<`, `=`, `max`, `floor`, `mod`, …) of streams, and constants such as `pi`. This layer does argument reduction (halving, reciprocals, negation) to get into the domain of the `%`-prefixed kernels, whose `check-type` forms state those domains. `exp`, `log`, `tan` and `atan` of a *stream* split the argument into a rational approximation, which goes to the rational kernel, and a tiny remainder treated the same way, doubling the precision each time. The remainder's stream is wrapped in `bounded-lft-stream`, which bounds it without computing it; without that the recursion would not end.
+5. `lft-arith.lisp`: user-facing `exp`, `log`, `expt`, trig and hyperbolic functions, comparison and integer division (`<`, `=`, `max`, `floor`, `mod`, …) of streams, and constants such as `pi`. This layer does argument reduction (halving, reciprocals, negation, and for huge arguments subtracting a multiple of `log2` or `pi`) to get into the domain of the `%`-prefixed kernels, whose `check-type` forms state those domains. `exp`, `log`, `tan` and `atan` of a *stream* split the argument into a rational approximation, which goes to the rational kernel, and a tiny remainder treated the same way, doubling the precision each time. The remainder's stream is wrapped in `bounded-lft-stream`, which bounds it without computing it; without that the recursion would not end.
 
 ### Refine / emit
 
@@ -61,7 +61,7 @@ Everything rests on one loop. A predicate or decomposition on an LFT or BILFT lo
 
 `package.lisp` shadows much of `COMMON-LISP`:
 
-- Arithmetic and numeric functions come from `GENERIC-ARITHMETIC`. Extend binary `+` and `*` by adding methods to `add2` and `multiply2`, not to `+` and `*`.
+- Arithmetic and numeric functions come from `GENERIC-ARITHMETIC`. Extend binary `+` and `*` by adding methods to `add2` and `multiply2`, not to `+` and `*`. The generic operators are several times slower, so the coefficient arithmetic in `lft.lisp`, which is all on integers, uses `cl:+`, `cl:*` and so on; keep it that way.
 - `RATIONAL` is shadowed, so write `cl:rational` in type specifiers and method specializers. Likewise `cl:stream` for output streams (`STREAM` is the lazy stream class) and `cl:*` in compound type specifiers.
 - `LET` is `NAMED-LET`'s; `DEFUN`, `FUNCALL`, `LET*` and `MULTIPLE-VALUE-BIND` are from `SERIES`.
 - Constant LFTs such as `lft-identity` use `(if (boundp 'x) x (make-lft …))`. Editing the coefficients has no effect in a running image; restart it.

@@ -578,3 +578,30 @@ comparison of it with RATIONAL ever terminates."
     (is (close-to? 0d0 (guarded-double (* (/ 1 lft:pi) zero))))
     (is (close-to? 1d0 (guarded-double (exp (/ (sin lft:pi) lft:pi)))))
     (is (close-to? 1d0 (guarded-double (cos (* (sin lft:pi) (exp lft:pi))))))))
+
+(test functions-of-huge-arguments
+  "These subtract a multiple of log(2) or pi, rather than halving."
+  ;; tan(10^100) and sin(10^22) are well-known tests of argument reduction.
+  (is (close-to? 0.4012319619908143d0 (guarded-double (tan (cl:expt 10 100)))))
+  (is (close-to? -0.8522008497671888d0 (guarded-double (sin (cl:expt 10 22)))))
+  (is (close-to? 0.5232147853951389d0 (guarded-double (cos (cl:expt 10 22)))))
+  (is (close-to? -0.4012319619908143d0 (guarded-double (tan (- (cl:expt 10 100))))))
+  (is (eql 0.0d0 (guarded-double (exp -20000))))
+  (is (close-to? 1.0d0 (guarded-double (tanh 20000))))
+  (is (close-to? (cl:exp 0.5d0)
+                 (guarded-double (/ (exp 40001/2) (exp 20000))))))
+
+(test argument-reduction-agrees-with-the-kernels
+  "Both methods give the same digits.  The low limits must exceed log(2) and
+pi, the multiples of which are subtracted."
+  (flet ((digits (thunk exp-limit tan-limit)
+           (let ((lft::*exp-rat-limit* exp-limit)
+                 (lft::*tan-rat-limit* tan-limit))
+             (guarded (decimal-digits (cl:funcall thunk) 40)))))
+    (dolist (x '(1 7/3 50 355/2 199))
+      (dolist (thunk (list (lambda () (exp x))
+                           (lambda () (exp (- x)))
+                           (lambda () (tan x))
+                           (lambda () (tan (- x)))))
+        (is (equal (digits thunk 10000 200)
+                   (digits thunk 1 4)))))))

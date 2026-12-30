@@ -4,20 +4,28 @@
 
 ;;; Arithmetic utilities
 
+;;; The coefficients are always integers, and these functions are the inner
+;;; loop of everything else.  So they use the COMMON-LISP operators rather
+;;; than the generic ones, which take several times as long.
+
+(declaim (inline 2x1-vector-vector-multiply 2x2-matrix-vector-multiply
+                 2x2-matrix-multiply 2x2-matrix-tame-inverse
+                 2mx2t-multiply 2tx2m-multiply-x 2tx2m-multiply-y))
+
 (defun 2x1v< (a
               b
 
               c
               d)
   "Returns T if a/b < c/d.  Note: B and D must be positive."
-  (< (* a d) (* b c)))
+  (cl:< (cl:* a d) (cl:* b c)))
 
 (define-compiler-macro 2x1v< (a
                               b
 
                               c
                               d)
-  `(< (* ,a ,d) (* ,b ,c)))
+  `(cl:< (cl:* ,a ,d) (cl:* ,b ,c)))
 
 (defun 2x2m<2x1v (a b
                   c d
@@ -173,7 +181,7 @@
                                    c
                                    d)
   (declare (type integer a b c d))
-  (+ (* a c) (* b d)))
+  (cl:+ (cl:* a c) (cl:* b d)))
 
 (defun 2x2-matrix-vector-multiply (a b
                                    c d
@@ -235,8 +243,8 @@
    [k l] = [-c  a]"
   (declare (integer a b c d))
   (funcall receiver
-           d    (- b)
-           (- c)   a))
+           d    (cl:- b)
+           (cl:- c)   a))
 
 (defun 2mx2t-multiply (a b
                        c d
@@ -248,8 +256,8 @@
   (declare (integer a b c d e f g h i j k l))
   ;; Multiply a 2x2 matrix by a 2x2x2 tensor yielding a 2x2x2 tensor
   (funcall receiver
-           (+ (* a e) (* b i)) (+ (* a f) (* b j)) (+ (* a g) (* b k)) (+ (* a h) (* b l))
-           (+ (* c e) (* d i)) (+ (* c f) (* d j)) (+ (* c g) (* d k)) (+ (* c h) (* d l))))
+           (cl:+ (cl:* a e) (cl:* b i)) (cl:+ (cl:* a f) (cl:* b j)) (cl:+ (cl:* a g) (cl:* b k)) (cl:+ (cl:* a h) (cl:* b l))
+           (cl:+ (cl:* c e) (cl:* d i)) (cl:+ (cl:* c f) (cl:* d j)) (cl:+ (cl:* c g) (cl:* d k)) (cl:+ (cl:* c h) (cl:* d l))))
 
 (defun 2tx2m-multiply-x (a b c d
                          e f g h
@@ -261,8 +269,8 @@
   (declare (integer a b c d e f g h i j k l))
   ;; Multiply a 2x2x2 tensor by a 2x2 matrix in the x direction yielding a 2x2x2 tensor
   (funcall receiver
-           (+ (* a i) (* c k)) (+ (* b i) (* d k)) (+ (* a j) (* c l)) (+ (* b j) (* d l))
-           (+ (* e i) (* g k)) (+ (* f i) (* h k)) (+ (* e j) (* g l)) (+ (* f j) (* h l))))
+           (cl:+ (cl:* a i) (cl:* c k)) (cl:+ (cl:* b i) (cl:* d k)) (cl:+ (cl:* a j) (cl:* c l)) (cl:+ (cl:* b j) (cl:* d l))
+           (cl:+ (cl:* e i) (cl:* g k)) (cl:+ (cl:* f i) (cl:* h k)) (cl:+ (cl:* e j) (cl:* g l)) (cl:+ (cl:* f j) (cl:* h l))))
 
 (defun 2tx2m-multiply-y (a b c d
                          e f g h
@@ -274,8 +282,8 @@
   ;; Multiply a 2x2x2 tensor by a 2x2 matrix in the y direction yielding a 2x2x2 tensor
   (declare (integer a b c d e f g h i j k l))
   (funcall receiver
-           (+ (* a i) (* b k)) (+ (* a j) (* b l)) (+ (* c i) (* d k)) (+ (* c j) (* d l))
-           (+ (* e i) (* f k)) (+ (* e j) (* f l)) (+ (* g i) (* h k)) (+ (* g j) (* h l))))
+           (cl:+ (cl:* a i) (cl:* b k)) (cl:+ (cl:* a j) (cl:* b l)) (cl:+ (cl:* c i) (cl:* d k)) (cl:+ (cl:* c j) (cl:* d l))
+           (cl:+ (cl:* e i) (cl:* f k)) (cl:+ (cl:* e j) (cl:* f l)) (cl:+ (cl:* g i) (cl:* h k)) (cl:+ (cl:* g j) (cl:* h l))))
 
 ;;;           A
 ;;;      <0  =0  >0
@@ -309,8 +317,8 @@
                           c d)
   (let ((l (s a c))
         (r (s b d)))
-    (and (= l r)
-         (not (= r 0)))))
+    (and (cl:= l r)
+         (not (cl:= r 0)))))
 
 (defun 2x2x2-tensor-range? (a b c d
                             e f g h)
@@ -643,7 +651,7 @@ depends on the direction of approach."
   "Return the number of trailing zero bits in the non-zero integer BITS.
 If BITS is the LOGIOR of several integers, this is the exponent of the
 largest power of two that divides all of them."
-  (- (integer-length (logand bits (- bits))) 1))
+  (cl:- (integer-length (logand bits (cl:- bits))) 1))
 
 (defun canonicalize-lft-coefficients (a b
                                       c d receiver)
@@ -652,20 +660,20 @@ sign chosen so that the denominator does not start with a negative
 coefficient, and with common factors removed: all of them if
 *REDUCE-TO-LOWEST* is true, otherwise only the powers of two."
   (if (or (minusp c)
-          (and (zerop c)
+          (and (cl:zerop c)
                (minusp d)))
-      (canonicalize-lft-coefficients (- a) (- b)
-                                     (- c) (- d) receiver)
+      (canonicalize-lft-coefficients (cl:- a) (cl:- b)
+                                     (cl:- c) (cl:- d) receiver)
       (let ((bits (logior a b c d)))
-        (cond ((zerop bits)
+        (cond ((cl:zerop bits)
                (funcall receiver
                         a b
                         c d))
               (*reduce-to-lowest*
                (let ((gcd (gcd a b c d)))
                  (funcall receiver
-                          (/ a gcd) (/ b gcd)
-                          (/ c gcd) (/ d gcd))))
+                          (cl:/ a gcd) (cl:/ b gcd)
+                          (cl:/ c gcd) (cl:/ d gcd))))
               ((oddp bits)
                (funcall receiver
                         a b
@@ -673,7 +681,7 @@ coefficient, and with common factors removed: all of them if
               (t
                ;; Shift once.  Halving repeatedly copies every
                ;; coefficient once for each power of two.
-               (let ((shift (- (common-powers-of-two bits))))
+               (let ((shift (cl:- (common-powers-of-two bits))))
                  (funcall receiver
                           (ash a shift) (ash b shift)
                           (ash c shift) (ash d shift))))))))
@@ -753,30 +761,30 @@ coefficient, and with common factors removed: all of them if
 (defun canonicalize-bilft-coefficients (a b c d e f g h receiver)
   "Like CANONICALIZE-LFT-COEFFICIENTS, but for the coefficients of a BILFT."
   (if (or (minusp e)
-          (and (zerop e)
+          (and (cl:zerop e)
                (or (minusp f)
-                   (and (zerop f)
+                   (and (cl:zerop f)
                         (or (minusp g)
-                            (and (zerop g)
+                            (and (cl:zerop g)
                                  (minusp h)))))))
-      (canonicalize-bilft-coefficients (- a) (- b) (- c) (- d)
-                                       (- e) (- f) (- g) (- h) receiver)
+      (canonicalize-bilft-coefficients (cl:- a) (cl:- b) (cl:- c) (cl:- d)
+                                       (cl:- e) (cl:- f) (cl:- g) (cl:- h) receiver)
       (let ((bits (logior a b c d e f g h)))
-        (cond ((zerop bits)
+        (cond ((cl:zerop bits)
                (funcall receiver
                         a b c d
                         e f g h))
               (*reduce-to-lowest*
                (let ((gcd (gcd a b c d e f g h)))
                  (funcall receiver
-                          (/ a gcd) (/ b gcd) (/ c gcd) (/ d gcd)
-                          (/ e gcd) (/ f gcd) (/ g gcd) (/ h gcd))))
+                          (cl:/ a gcd) (cl:/ b gcd) (cl:/ c gcd) (cl:/ d gcd)
+                          (cl:/ e gcd) (cl:/ f gcd) (cl:/ g gcd) (cl:/ h gcd))))
               ((oddp bits)
                (funcall receiver
                         a b c d
                         e f g h))
               (t
-               (let ((shift (- (common-powers-of-two bits))))
+               (let ((shift (cl:- (common-powers-of-two bits))))
                  (funcall receiver
                           (ash a shift) (ash b shift) (ash c shift) (ash d shift)
                           (ash e shift) (ash f shift) (ash g shift) (ash h shift))))))))
@@ -1174,20 +1182,20 @@ that is not a rational.")
   (let ((value (exact-constant-value lft)))
     (cond
       ;; See LFT-ZERO-P's identical rationale for this special case.
-      (value (if (< value rat) (funcall if-less-than) (funcall if-not-less-than)))
+      (value (if (cl:< value rat) (funcall if-less-than) (funcall if-not-less-than)))
       ((minusp (slot-value lft 'd)) (funcall if-unknown))
       ((and (plusp (slot-value lft 'c))
             ;; a/c < n/d , ad < nc
-            (< (* (slot-value lft 'a) (denominator rat))
-               (* (slot-value lft 'c) (numerator rat)))
+            (cl:< (cl:* (slot-value lft 'a) (cl:denominator rat))
+                  (cl:* (slot-value lft 'c) (cl:numerator rat)))
             (plusp (slot-value lft 'd))
-            (< (* (slot-value lft 'b) (denominator rat))
-               (* (slot-value lft 'd) (numerator rat))))
+            (cl:< (cl:* (slot-value lft 'b) (cl:denominator rat))
+                  (cl:* (slot-value lft 'd) (cl:numerator rat))))
        (funcall if-less-than))
-      ((and (not (< (* (slot-value lft 'a) (denominator rat))
-                    (* (slot-value lft 'c) (numerator rat))))
-            (not (< (* (slot-value lft 'b) (denominator rat))
-                    (* (slot-value lft 'd) (numerator rat)))))
+      ((and (not (cl:< (cl:* (slot-value lft 'a) (cl:denominator rat))
+                       (cl:* (slot-value lft 'c) (cl:numerator rat))))
+            (not (cl:< (cl:* (slot-value lft 'b) (cl:denominator rat))
+                       (cl:* (slot-value lft 'd) (cl:numerator rat)))))
        (funcall if-not-less-than))
       (t (funcall if-unknown)))))
 
@@ -1196,17 +1204,17 @@ that is not a rational.")
   (let ((value (exact-constant-value lft)))
     (cond
       ;; See LFT-ZERO-P's identical rationale for this special case.
-      (value (if (> value rat) (funcall if-greater-than) (funcall if-not-greater-than)))
+      (value (if (cl:> value rat) (funcall if-greater-than) (funcall if-not-greater-than)))
       ((minusp (slot-value lft 'd)) (funcall if-unknown))
-      ((and (> (* (slot-value lft 'a) (denominator rat))
-               (* (slot-value lft 'c) (numerator rat)))
-            (> (* (slot-value lft 'b) (denominator rat))
-               (* (slot-value lft 'd) (numerator rat))))
+      ((and (cl:> (cl:* (slot-value lft 'a) (cl:denominator rat))
+                  (cl:* (slot-value lft 'c) (cl:numerator rat)))
+            (cl:> (cl:* (slot-value lft 'b) (cl:denominator rat))
+                  (cl:* (slot-value lft 'd) (cl:numerator rat))))
        (funcall if-greater-than))
-      ((and (<= (* (slot-value lft 'a) (denominator rat))
-                (* (slot-value lft 'c) (numerator rat)))
-            (<= (* (slot-value lft 'b) (denominator rat))
-                (* (slot-value lft 'd) (numerator rat))))
+      ((and (cl:<= (cl:* (slot-value lft 'a) (cl:denominator rat))
+                   (cl:* (slot-value lft 'c) (cl:numerator rat)))
+            (cl:<= (cl:* (slot-value lft 'b) (cl:denominator rat))
+                   (cl:* (slot-value lft 'd) (cl:numerator rat))))
        (funcall if-not-greater-than))
       (t (funcall if-unknown)))))
 
@@ -1263,15 +1271,15 @@ that is not a rational.")
       ;; arises (REFINE-LFT-STREAM substituting x=infinity into the final
       ;; term of a terminating stream) and why it must be handled here to
       ;; avoid looping forever refining a stream with no digits left.
-      ((and (zerop a) (zerop c))
-       (if (zerop d)
+      ((and (cl:zerop a) (cl:zerop c))
+       (if (cl:zerop d)
            (funcall if-failure)
-           (let ((digit (truncate (slot-value lft 'b) d)))
+           (let ((digit (cl:truncate (slot-value lft 'b) d)))
              (funcall if-success digit (- lft digit)))))
       ((and (plusp c) (plusp d))
-       (let ((t1 (truncate a c))
-             (t2 (truncate (slot-value lft 'b) d)))
-         (if (= t1 t2)
+       (let ((t1 (cl:truncate a c))
+             (t2 (cl:truncate (slot-value lft 'b) d)))
+         (if (cl:= t1 t2)
              (funcall if-success t1 (- lft t1))
              (funcall if-failure))))
       (t (funcall if-failure)))))
@@ -1425,11 +1433,11 @@ that is not a rational.")
            (plusp (slot-value bilft 'f))
            (plusp (slot-value bilft 'g))
            (plusp (slot-value bilft 'h)))
-      (let ((t1 (truncate (slot-value bilft 'a) (slot-value bilft 'e)))
-            (t2 (truncate (slot-value bilft 'b) (slot-value bilft 'f)))
-            (t3 (truncate (slot-value bilft 'c) (slot-value bilft 'g)))
-            (t4 (truncate (slot-value bilft 'd) (slot-value bilft 'h))))
-        (if (= t1 t2 t3 t4)
+      (let ((t1 (cl:truncate (slot-value bilft 'a) (slot-value bilft 'e)))
+            (t2 (cl:truncate (slot-value bilft 'b) (slot-value bilft 'f)))
+            (t3 (cl:truncate (slot-value bilft 'c) (slot-value bilft 'g)))
+            (t4 (cl:truncate (slot-value bilft 'd) (slot-value bilft 'h))))
+        (if (cl:= t1 t2 t3 t4)
             (funcall if-success t1 (- bilft t1))
             (funcall if-failure)))
       (funcall if-failure)))

@@ -228,15 +228,6 @@ fractional part, which is THE-EMPTY-STREAM if it is known to be zero."
     (when *print-lft-stream-as-decimal*
       (print-lft-stream-as-decimal object cl:stream))))
 
-(defun decompose (left composed)
-  (values left (funcall (inverse-lft left) composed)))
-
-(defun decompose-range? (left composed if-success if-failure)
-  (multiple-value-bind (left right) (decompose left composed)
-    (if (range? right)
-        (funcall if-success left right)
-        (funcall if-failure))))
-
 (defparameter lft-digit-low
   (if (boundp 'lft-digit-low)
       lft-digit-low
@@ -360,6 +351,25 @@ fractional part, which is THE-EMPTY-STREAM if it is known to be zero."
 
 (defun lft-sign-zero (object)
   (funcall lft-sign-zero object))
+
+(defparameter constant-inverses
+  (mapcar (lambda (lft) (cons lft (inverse-lft lft)))
+          (list lft-digit-low lft-digit-high lft-digit-zero
+                lft-sign-positive lft-sign-negative lft-sign-zero lft-sign-infinity))
+  "An alist from the digit and sign LFTs to their inverses.  Every attempt
+to emit a digit needs these.")
+
+(defun decompose (left composed)
+  "Return LEFT and the object that LEFT must be composed with to give COMPOSED."
+  (values left (funcall (or (cdr (assoc left constant-inverses :test #'eq))
+                            (inverse-lft left))
+                        composed)))
+
+(defun decompose-range? (left composed if-success if-failure)
+  (multiple-value-bind (left right) (decompose left composed)
+    (if (range? right)
+        (funcall if-success left right)
+        (funcall if-failure))))
 
 (defun try-decompose-sign (lft if-success if-failure)
   (let ((value (exact-constant-value lft)))
