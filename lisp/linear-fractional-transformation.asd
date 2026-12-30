@@ -15,11 +15,13 @@
   :depends-on ("linear-fractional-transformation" "fiveam")
   :components ((:module "tests"
                 :components ((:file "package")
-                             (:file "tests" :depends-on ("package"))
-                             (:file "arith-tests" :depends-on ("package"))
-                             (:file "lft-stream-tests" :depends-on ("package"))
-                 (:file "binary-expression-tests" :depends-on ("package"))
+                             (:file "helpers" :depends-on ("package"))
+                             (:file "tests" :depends-on ("helpers" "package"))
+                             (:file "arith-tests" :depends-on ("helpers" "package"))
+                             (:file "lft-stream-tests" :depends-on ("helpers" "package"))
+                 (:file "binary-expression-tests" :depends-on ("helpers" "package"))
                              (:file "cf-stream-tests" :depends-on ("package"))
+                             (:file "known-bugs-tests" :depends-on ("helpers" "package"))
                              (:file "integration-tests"
                               :depends-on ("package" "tests" "arith-tests"
                                            "lft-stream-tests" "binary-expression-tests"

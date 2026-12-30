@@ -268,3 +268,29 @@ the result back to an LFT-STREAM."
   ;; is the one in effect, and that it agrees with %TAN-LFT-STREAM
   ;; applied directly.
   (is (stream-approx= (lft::%rat-tan 1/4) 0.25534192122103627d0)))
+
+;;; -------------------------------------------------------------------
+;;; Exhausted and negative exact operands
+;;; -------------------------------------------------------------------
+
+(test irrational-combined-with-negative-rational-stream
+  (is (close-to? 0.9142135623730951d0 (guarded-double (+ (sqrt 2) (exact-stream -1/2)))))
+  (is (close-to? -0.7071067811865476d0 (guarded-double (* (sqrt 2) (exact-stream -1/2))))))
+
+(test refine-disjoint-skips-exhausted-operand
+  (is (of-type? 'lft::binary-expression
+                (guarded (lft::refine-disjoint
+                          (make-instance 'lft::binary-expression
+                                         :bilft lft::bilft-multiply
+                                         :delayed-left nil
+                                         :delayed-right (lft::delay (sqrt 2))))))))
+
+;;; -------------------------------------------------------------------
+;;; %RAT-TAN substitutes its argument into the expression tree that
+;;; %TAN-LFT-STREAM evaluates, so the two must agree.
+;;; -------------------------------------------------------------------
+
+(test rat-tan-agrees-with-expression-tree
+  (dolist (x '(1 -1 1/2 -1/3 99/100 1/1000))
+    (is (close-to? (lft::lft-stream->double (lft::%tan-lft-stream (exact-stream x)))
+                   (guarded-double (lft::%rat-tan x))))))

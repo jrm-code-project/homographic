@@ -215,3 +215,23 @@ a double-float within EPSILON of the double-float EXPECTED."
   (let ((s (lft::big-k-stream (lft::ones) (lft::ones))))
     (is (typep s 'lft::lft-stream))
     (is (numberp (lft::lft-stream-truncate s)))))
+
+;;; -------------------------------------------------------------------
+;;; Exact rational streams: sign, printing, and comparison with
+;;; rationals.  Negative rationals used to get negative tails, and the
+;;; comparisons used to refine an exhausted stream forever.
+;;; -------------------------------------------------------------------
+
+(test negative-rational-stream-sign
+  (is (eq t (guarded (lft::lft-stream-minus-p (exact-stream -1/2)
+                                              (constantly t) (constantly nil))))))
+
+(test negative-rational-stream-prints-with-sign
+  (is (equal "#<LFT-STREAM -0.5>" (guarded (princ-to-string (exact-stream -1/2))))))
+
+(test exact-stream-less-than-rational
+  (is (eq t (guarded (stream-less-than? (exact-stream 3) 4))))
+  (is (eq t (guarded (stream-less-than? (exact-stream 0) 1)))))
+
+(test exact-stream-greater-than-rational
+  (is (eq t (guarded (stream-greater-than? (exact-stream 5/2) 2)))))

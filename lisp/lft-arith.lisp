@@ -91,10 +91,14 @@
            #'%log-lft-stream)))))))
 
 (defmethod log ((number cl:rational) &optional base)
-  (log-rat number))
+  (if base
+      (log-base number base)
+      (log-rat number)))
 
 (defmethod log ((number lft-stream) &optional base)
-  (log-lft-stream number))
+  (if base
+      (log-base number base)
+      (log-lft-stream number)))
 
 (defun rat-pow (base exponent)
   (check-type base (cl:rational 0 cl:*))
@@ -152,10 +156,10 @@
       exponent*
       (lambda (exponent**)
         (declare (ignore exponent**))
-        1) ;; 0^0 = 1 ?
+        (error 'division-by-zero))
       (lambda (exponent**)
         (declare (ignore exponent**))
-        (error 'division-by-zero))))))
+        1))))) ;; 0^0 = 1 ?
 
 (defmethod expt ((base (eql 1)) (exponent lft-stream))
   1)
@@ -163,8 +167,36 @@
 (defmethod cbrt ((number lft-stream))
   (expt number 1/3))
 
+(defun sqrt-lft-stream (lft-stream)
+  "Return the square root of a non-negative LFT-STREAM.
+
+%SQRT-LFT-STREAM defines its result in terms of itself.  Far from 1 it
+needs more of its own output than it has produced so far and recurses
+without end, so scale the argument by powers of 4 to bring it near 1.
+
+The limits 5/11 and 16/5 are deliberately odd values: comparing an
+irrational stream with a rational it exactly equals never terminates,
+and arguments such as 1/2 and 3 are likely to arise that way."
+  (lft-stream-less-than-rat
+   lft-stream 5/11
+   (lambda (refined)
+     (if (eql (exact-constant-value (stream-car refined)) 0)
+         (->lft-stream 0)
+         (/ (sqrt-lft-stream (* refined 4)) 2)))
+   (lambda (refined)
+     (lft-stream-greater-than-rat
+      refined 16/5
+      (lambda (refined*)
+        (* (sqrt-lft-stream (/ refined* 4)) 2))
+      #'%sqrt-lft-stream))))
+
 (defmethod sqrt ((number lft-stream))
-  (%sqrt-lft-stream number))
+  (lft-stream-minus-p
+   number
+   (lambda (refined)
+     (declare (ignore refined))
+     (error "Cannot take the square root of a negative number."))
+   #'sqrt-lft-stream))
 
 (defun tan-rat (rat)
   (cond ((< rat 0) (negate (tan-rat (- rat))))
@@ -357,6 +389,7 @@
         (lft-stream (log-lft-stream number)))
       (etypecase base
         ((or integer cl:rational) (log-rat base))
+        ((or single-float double-float) (log-rat (rational base)))
         (lft-stream (log-lft-stream base)))))
 
 (defun hyperbolic-function (bilft x)

@@ -196,3 +196,49 @@ a double-float within EPSILON of the double-float EXPECTED."
 
 (test cbrt-via-stream
   (is (approx= (lft::cbrt (sqrt 2)) 1.122462048309373d0)))
+
+;;; -------------------------------------------------------------------
+;;; Functions of exact (finite) streams.  These used to exhaust the
+;;; stack, which on Windows can kill SBCL rather than fail the test.
+;;; -------------------------------------------------------------------
+
+(test exp-of-exact-stream
+  (is (close-to? 1d0 (guarded-double (exp (exact-stream 0)))))
+  (is (close-to? 20.085536923187668d0 (guarded-double (exp (exact-stream 3))))))
+
+(test log-of-exact-stream
+  (is (close-to? 1.0986122886681098d0 (guarded-double (log (exact-stream 3))))))
+
+(test tan-of-exact-stream
+  (is (close-to? 0d0 (guarded-double (tan (exact-stream 0)))))
+  (is (close-to? -0.1425465430742778d0 (guarded-double (tan (exact-stream 3))))))
+
+;;; SQRT of a stream used to exhaust the stack outside about [1/3, 5].
+(test sqrt-of-stream-far-from-one
+  (is (close-to? 0d0 (guarded-double (sqrt (exact-stream 0)))))
+  (is (close-to? 0.1d0 (guarded-double (sqrt (exact-stream 1/100)))))
+  (is (close-to? 31.622776601683793d0 (guarded-double (sqrt (exact-stream 1000)))))
+  (is (close-to? 2.5066282746310007d0 (guarded-double (sqrt (* 2 lft:pi))))))
+
+(test sqrt-of-negative-stream-signals-error
+  (is (of-type? 'error (guarded-double (sqrt (exact-stream -2))))))
+
+(test inverse-functions-of-exact-stream
+  (is (close-to? 1.5707963267948966d0 (guarded-double (acos (exact-stream 0)))))
+  (is (close-to? 1.4292568534704693d0 (guarded-double (asin (exact-stream 99/100)))))
+  (is (close-to? 1.4436354751788103d0 (guarded-double (asinh (exact-stream 2))))))
+
+;;; -------------------------------------------------------------------
+;;; LOG with a base, and powers of zero
+;;; -------------------------------------------------------------------
+
+(test log-with-base
+  (is (close-to? 3d0 (guarded-double (log 8 2))))
+  (is (close-to? 0.4971498726941338d0 (guarded-double (log lft:pi 10))))
+  (is (close-to? 1.8165346841948404d0 (guarded-double (log 8 lft:pi))))
+  (is (close-to? 3d0 (guarded-double (log 8 2.0)))))
+
+(test zero-to-stream-power
+  (is (of-type? 'division-by-zero (guarded (expt 0 (- lft:pi)))))
+  (is (eql 0 (guarded (expt 0 lft:pi))))
+  (is (eql 1 (guarded (expt 0 (exact-stream 0))))))

@@ -67,9 +67,15 @@
           (refine-right binary-expression))))
 
 (defun refine-disjoint (binary-expression)
-  (if (bilft-disjoint? (slot-value binary-expression 'bilft))
-      (refine-right binary-expression)
-      (refine-left binary-expression)))
+  "Refine the operand suggested by BILFT-DISJOINT?, or the other one if
+that operand is exhausted."
+  (cond ((null (slot-value binary-expression 'delayed-left))
+         (refine-right binary-expression))
+        ((null (slot-value binary-expression 'delayed-right))
+         (refine-left binary-expression))
+        ((bilft-disjoint? (slot-value binary-expression 'bilft))
+         (refine-right binary-expression))
+        (t (refine-left binary-expression))))
 
 (defun binary-expression-minus-p (binary-expression)
   (bilft-minus-p (slot-value binary-expression 'bilft)
@@ -245,17 +251,47 @@
 (defun %square-lft-stream (lft-stream)
   (bilft-multiply lft-stream lft-stream))
 
+(defparameter bilft-tan-root
+  (make-bilft 1 1 -1 -1
+              2 0  0  2)
+  "The root of the expression tree for tangent.")
+
+(defun bilft-tan-node (n)
+  "Return the BILFT at depth N, N >= 1, of the expression tree for tangent."
+  (make-bilft (+ (* 2 n) 1) (- (* 2 n) 1) (+ (* 2 n) 1) (+ (* 2 n) 3)
+              (+ (* 2 n) 3) (+ (* 2 n) 1) (- (* 2 n) 1) (+ (* 2 n) 1)))
+
 (defun %tan-lft-stream (lft-stream)
   (unfold-expression-tree
-   (make-bilft 1 1 -1 -1
-               2 0  0  2)
+   bilft-tan-root
    (funcall (inverse-lft lft-sign-zero) lft-stream)
-   (lambda (n)
-     (make-bilft (+ (* 2 n) 1) (- (* 2 n) 1) (+ (* 2 n) 1) (+ (* 2 n) 3)
-                 (+ (* 2 n) 3) (+ (* 2 n) 1) (- (* 2 n) 1) (+ (* 2 n) 1)))))
+   #'bilft-tan-node))
+
+(defun bilft-substitute-x (bilft numerator denominator)
+  "Return the LFT in y that results from substituting x =
+NUMERATOR/DENOMINATOR in BILFT.  DENOMINATOR may be zero, meaning x =
+infinity."
+  (check-type bilft bilft)
+  (check-type numerator integer)
+  (check-type denominator integer)
+  (flet ((coefficient (x-slot constant-slot)
+           (+ (* (slot-value bilft x-slot) numerator)
+              (* (slot-value bilft constant-slot) denominator))))
+    (make-lft (coefficient 'a 'c) (coefficient 'b 'd)
+              (coefficient 'e 'g) (coefficient 'f 'h))))
 
 (defun %rat-tan (x)
+  "Return the tangent of the rational X, -1 <= X <= 1.
+
+This is the expression tree of %TAN-LFT-STREAM, but since X is known
+exactly, it can be substituted into each BILFT.  That leaves LFTs, so the
+tree becomes a plain LFT-STREAM, which is far cheaper to evaluate."
   (check-type x (cl:rational -1 1))
-  (%tan-lft-stream
-   (cf-stream->lft-stream
-    (rational->cf-stream x))))
+  ;; (1 + x)/(1 - x), the inverse of LFT-SIGN-ZERO applied to X.
+  (let ((numerator   (+ (denominator x) (numerator x)))
+        (denominator (- (denominator x) (numerator x))))
+    (cons-lft-stream
+     (bilft-substitute-x bilft-tan-root numerator denominator)
+     (lft-stream-map (lambda (n)
+                       (bilft-substitute-x (bilft-tan-node n) numerator denominator))
+                     (naturals)))))

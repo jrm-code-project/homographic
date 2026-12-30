@@ -339,12 +339,6 @@
   (let ((result-numerator   (+ (* a numerator) (* b denominator)))
         (result-denominator (+ (* c numerator) (* d denominator))))
     (cond ((not (zerop result-denominator)) (/ result-numerator result-denominator))
-          ;; A unimodular matrix has a non-zero determinant, so it can never be
-          ;; singular.  Testing this first avoids computing (* a d) and (* b c)
-          ;; on the common case where the LFT is known to be non-degenerate.
-          ((unimodular? a b
-                       c d)
-           'infinity)
           ((= (* a d) (* b c)) (cond ((not (zerop c)) (/ a c))
                                      ((not (zerop d)) (/ b d))
                                      ((or (not (zerop a)) (not (zerop b))) 'infinity)
@@ -489,11 +483,11 @@
                                 (slot-value lft 'd)
                                 arg 1))
   (:method (lft (arg cl:rational)) (evaluate-lft
-                                 (slot-value lft 'a)
-                                 (slot-value lft 'b)
-                                 (slot-value lft 'c)
-                                 (slot-value lft 'd)
-                                 (numerator arg) (denominator arg)))
+                                    (slot-value lft 'a)
+                                    (slot-value lft 'b)
+                                    (slot-value lft 'c)
+                                    (slot-value lft 'd)
+                                    (numerator arg) (denominator arg)))
   (:method (lft (arg single-float)) (funcall-lft lft (rational arg)))
   (:method (lft (arg double-float)) (funcall-lft lft (rational arg)))
   )
@@ -637,6 +631,11 @@
                   (minusp d)))
          (canonicalize-lft-coefficients (- a) (- b)
                                         (- c) (- d) receiver))
+        ;; All zero coefficients can be halved forever, so stop here.
+        ((and (zerop a) (zerop b) (zerop c) (zerop d))
+         (funcall receiver
+                  a b
+                  c d))
         ((unimodular? a b
                       c d)
          (funcall receiver
@@ -744,6 +743,12 @@
                                     (minusp h)))))))
          (canonicalize-bilft-coefficients (- a) (- b) (- c) (- d)
                                           (- e) (- f) (- g) (- h) receiver))
+        ;; All zero coefficients can be halved forever, so stop here.
+        ((and (zerop a) (zerop b) (zerop c) (zerop d)
+              (zerop e) (zerop f) (zerop g) (zerop h))
+         (funcall receiver
+                  a b c d
+                  e f g h))
         (*reduce-to-lowest*
          (let ((gcd (gcd a b c d e f g h)))
            (if (> gcd 1)
@@ -1035,7 +1040,12 @@ either error or loop forever making no progress.")
           (b (slot-value object 'b))
           (c (slot-value object 'c))
           (d (slot-value object 'd)))
-      (and (zerop a) (zerop c) (not (zerop d)) (/ b d))))
+      ;; Either x has a zero coefficient above and below, or this is
+      ;; the (ax + a)/(cx + c) produced by REFINE-LFT-STREAM.
+      (and (or (and (zerop a) (zerop c))
+               (and (= a b) (= c d)))
+           (not (zerop d))
+           (/ b d))))
   (:method ((object bilft))
     (let ((a (slot-value object 'a))
           (b (slot-value object 'b))
@@ -1121,36 +1131,44 @@ either error or loop forever making no progress.")
 
 (defun lft-less-than-rat (lft rat if-less-than if-not-less-than if-unknown)
   (check-type lft lft)
-  (cond ((minusp (slot-value lft 'd)) (funcall if-unknown))
-        ((and (plusp (slot-value lft 'c))
-              ;; a/c < n/d , ad < nc
-              (< (* (slot-value lft 'a) (denominator rat))
-                 (* (slot-value lft 'c) (numerator rat)))
-              (plusp (slot-value lft 'd))
-              (< (* (slot-value lft 'b) (denominator rat))
-                 (* (slot-value lft 'd) (numerator rat))))
-         (funcall if-less-than))
-        ((and (not (< (* (slot-value lft 'a) (denominator rat))
-                      (* (slot-value lft 'c) (numerator rat))))
-              (not (< (* (slot-value lft 'b) (denominator rat))
-                      (* (slot-value lft 'd) (numerator rat)))))
-         (funcall if-not-less-than))
-        (t (funcall if-unknown))))
+  (let ((value (exact-constant-value lft)))
+    (cond
+      ;; See LFT-ZERO-P's identical rationale for this special case.
+      (value (if (< value rat) (funcall if-less-than) (funcall if-not-less-than)))
+      ((minusp (slot-value lft 'd)) (funcall if-unknown))
+      ((and (plusp (slot-value lft 'c))
+            ;; a/c < n/d , ad < nc
+            (< (* (slot-value lft 'a) (denominator rat))
+               (* (slot-value lft 'c) (numerator rat)))
+            (plusp (slot-value lft 'd))
+            (< (* (slot-value lft 'b) (denominator rat))
+               (* (slot-value lft 'd) (numerator rat))))
+       (funcall if-less-than))
+      ((and (not (< (* (slot-value lft 'a) (denominator rat))
+                    (* (slot-value lft 'c) (numerator rat))))
+            (not (< (* (slot-value lft 'b) (denominator rat))
+                    (* (slot-value lft 'd) (numerator rat)))))
+       (funcall if-not-less-than))
+      (t (funcall if-unknown)))))
 
 (defun lft-greater-than-rat (lft rat if-greater-than if-not-greater-than if-unknown)
   (check-type lft lft)
-  (cond ((minusp (slot-value lft 'd)) (funcall if-unknown))
-        ((and (> (* (slot-value lft 'a) (denominator rat))
-                 (* (slot-value lft 'c) (numerator rat)))
-              (> (* (slot-value lft 'b) (denominator rat))
-                 (* (slot-value lft 'd) (numerator rat))))
-         (funcall if-greater-than))
-        ((and (<= (* (slot-value lft 'a) (denominator rat))
-                 (* (slot-value lft 'c) (numerator rat)))
-              (<= (* (slot-value lft 'b) (denominator rat))
-                 (* (slot-value lft 'd) (numerator rat))))
-         (funcall if-not-greater-than))
-        (t (funcall if-unknown))))
+  (let ((value (exact-constant-value lft)))
+    (cond
+      ;; See LFT-ZERO-P's identical rationale for this special case.
+      (value (if (> value rat) (funcall if-greater-than) (funcall if-not-greater-than)))
+      ((minusp (slot-value lft 'd)) (funcall if-unknown))
+      ((and (> (* (slot-value lft 'a) (denominator rat))
+               (* (slot-value lft 'c) (numerator rat)))
+            (> (* (slot-value lft 'b) (denominator rat))
+               (* (slot-value lft 'd) (numerator rat))))
+       (funcall if-greater-than))
+      ((and (<= (* (slot-value lft 'a) (denominator rat))
+                (* (slot-value lft 'c) (numerator rat)))
+            (<= (* (slot-value lft 'b) (denominator rat))
+                (* (slot-value lft 'd) (numerator rat))))
+       (funcall if-not-greater-than))
+      (t (funcall if-unknown)))))
 
 (defun lft-add-rat (rat)
   (make-lft 1 rat

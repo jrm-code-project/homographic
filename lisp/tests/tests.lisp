@@ -395,3 +395,13 @@
 
 ;; To run all tests:
 ;; (fiveam:run! 'lft-tests:lft-suite)
+
+;;; -------------------------------------------------------------------
+;;; All-zero coefficients: canonicalization used to halve them forever
+;;; -------------------------------------------------------------------
+
+(test all-zero-lft-terminates
+  (is (not (eq :hang (guarded (make-lft 0 0 0 0))))))
+
+(test all-zero-bilft-terminates
+  (is (not (eq :hang (guarded (make-bilft 0 0 0 0 0 0 0 0))))))

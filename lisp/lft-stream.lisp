@@ -70,10 +70,16 @@
   (funcall lft-reciprocal object))
 
 (defun refine-lft-stream (lft-stream)
+  "Absorb the next term of LFT-STREAM into its first term.  If there are
+no more terms, substitute x = infinity, which makes the first term the
+constant LFT (ax + a)/(cx + c).  Refining that again leaves it unchanged,
+so it is safe to refine an exhausted stream any number of times."
   (let ((tail (stream-cdr lft-stream)))
     (if (empty-stream? tail)
         (make-instance 'lft-stream
-                       :car (funcall (stream-car lft-stream) (make-lft 0 1 0 0))
+                       ;; The same substitution as in REFINE-LEFT and REFINE-RIGHT.
+                       :car (funcall (stream-car lft-stream) (make-lft 1 1
+                                                                       0 0))
                        :delayed-cdr (delay the-empty-stream))
         (make-instance 'lft-stream
                        :car (funcall (stream-car lft-stream) (stream-car tail))
@@ -349,7 +355,10 @@
    (lambda () (lft-stream->double (refine-lft-stream lft-stream)))))
 
 (defun %rat->lft-stream (numerator denominator)
-  (multiple-value-bind (integer-part remainder) (truncate numerator denominator)
+  "Return the finite LFT-STREAM for NUMERATOR/DENOMINATOR.  DENOMINATOR must be positive."
+  ;; FLOOR, not TRUNCATE: the remainder must not be negative, because
+  ;; every tail of an LFT-STREAM must lie in [0, infinity].
+  (multiple-value-bind (integer-part remainder) (floor numerator denominator)
     (cons-lft-stream (make-lft integer-part 1
                                1 0)
                      (if (zerop remainder)
