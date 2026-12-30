@@ -296,17 +296,26 @@ infinity."
    #'bilft-tan-node))
 
 (defun %rat-tan (x)
-  "Return the tangent of the rational X, -1 <= X <= 1.
+  "Return the tangent of the rational X.  The number of terms combined at
+the start is proportional to the magnitude of X.
 
 This is the expression tree of %TAN-LFT-STREAM, but since X is known
 exactly, it can be substituted into each BILFT.  That leaves LFTs, so the
-tree becomes a plain LFT-STREAM, which is far cheaper to evaluate."
-  (check-type x (cl:rational -1 1))
+tree becomes a plain LFT-STREAM, which is far cheaper to evaluate.
+
+Term N maps [0, infinity] into itself only if N >= |X| - 1/2, so combine
+the terms before that with the first one."
+  (check-type x (cl:rational cl:* cl:*))
   ;; (1 + x)/(1 - x), the inverse of LFT-SIGN-ZERO applied to X.
   (let ((numerator   (+ (denominator x) (numerator x)))
         (denominator (- (denominator x) (numerator x))))
-    (cons-lft-stream
-     (bilft-substitute-x bilft-tan-root numerator denominator)
-     (lft-stream-map (lambda (n)
-                       (bilft-substitute-x (bilft-tan-node n) numerator denominator))
-                     (naturals)))))
+    (let next ((lft-stream (cons-lft-stream
+                            (bilft-substitute-x bilft-tan-root numerator denominator)
+                            (lft-stream-map (lambda (n)
+                                              (bilft-substitute-x (bilft-tan-node n)
+                                                                  numerator denominator))
+                                            (naturals))))
+               (n 1))
+      (if (>= n (- (abs x) 1/2))
+          lft-stream
+          (next (refine-lft-stream lft-stream) (+ n 1))))))

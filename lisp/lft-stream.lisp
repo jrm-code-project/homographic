@@ -382,7 +382,11 @@ fractional part, which is THE-EMPTY-STREAM if it is known to be zero."
   (lft->double
    (stream-car lft-stream)
    #'identity
-   (lambda () (lft-stream->double (refine-lft-stream lft-stream)))))
+   (lambda ()
+     ;; Refining an exact infinity would go on forever.
+     (if (exact-infinity? (stream-car lft-stream))
+         (error 'division-by-zero)
+         (lft-stream->double (refine-lft-stream lft-stream))))))
 
 (defun %rat->lft-stream (numerator denominator)
   "Return the finite LFT-STREAM for NUMERATOR/DENOMINATOR.  DENOMINATOR must be positive."
@@ -438,16 +442,23 @@ would give an infinite stream, whose decimal digits never settle."
   (sqrt-rat number))
 
 (defun %exp-rat (x)
-  (check-type x (cl:rational (0) 2))
-  (cons-lft-stream
-   lft-sign-positive
-   (cons-lft-stream
-    (make-lft (+ 2 x) x
-              (- 2 x) x)
-    (lft-stream-map (lambda (n)
-                      (make-lft (+ (* 4 n) 2) x
-                                x             0))
-                    (naturals)))))
+  "Return the exponential of the positive rational X.  The number of
+terms combined at the start is proportional to X.
+
+If X is greater than 2, the first term has a negative coefficient, so it
+does not map [0, infinity] into itself.  All the other terms do, so
+combine terms until the first one does as well."
+  (check-type x (cl:rational (0) cl:*))
+  (let next ((lft-stream (cons-lft-stream
+                          (make-lft (+ 2 x) x
+                                    (- 2 x) x)
+                          (lft-stream-map (lambda (n)
+                                            (make-lft (+ (* 4 n) 2) x
+                                                      x             0))
+                                          (naturals)))))
+    (if (range? (stream-car lft-stream))
+        lft-stream
+        (next (refine-lft-stream lft-stream)))))
 
 (defun %log-rat (x)
   (check-type x (cl:rational (1) cl:*))
@@ -504,17 +515,22 @@ would give an infinite stream, whose decimal digits never settle."
                              1 (stream-car denominators))
                    (big-k-stream (stream-cdr numerators) (stream-cdr denominators))))
 
+(defun %atan-quotient (z-squared)
+  "Return atan(z)/z for 0 < z <= 1, given the rational Z-SQUARED.  Z itself
+may be irrational."
+  (check-type z-squared (cl:rational (0) 1))
+  (cons-lft-stream (make-lft 0 1
+                             1 1)
+                   (big-k-stream (stream-map (lambda (n-squared)
+                                               (* z-squared n-squared))
+                                             ;; NB: do not use STREAM:SQUARES here --
+                                             ;; it calls an undefined STREAM::SQUARE.
+                                             (stream-map #'square (naturals)))
+                                 (stream-cdr (odds)))))
+
 (defun %rat-atan (z)
   (check-type z (cl:rational (0) 1))
-  (let ((z-squared (square z)))
-    (cons-lft-stream (make-lft 0 z
-                               1 1)
-                     (big-k-stream (stream-map (lambda (n-squared)
-                                                 (* z-squared n-squared))
-                                               ;; NB: do not use STREAM:SQUARES here --
-                                               ;; it calls an undefined STREAM::SQUARE.
-                                               (stream-map #'square (naturals)))
-                                   (stream-cdr (odds))))))
+  (* z (%atan-quotient (square z))))
 
 ;; NB: %RAT-TAN is defined in BINARY-EXPRESSION.LISP (which loads after
 ;; this file and depends on it), not here. That definition has a wider

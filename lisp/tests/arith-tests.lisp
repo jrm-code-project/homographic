@@ -440,3 +440,65 @@ comparing any two of them terminates."
     (is (eql 0 (guarded (values (ceiling zero)))))
     (is (eql 0 (guarded (signum zero))))
     (is (not (null (guarded (zerop zero)))))))
+
+;;; -------------------------------------------------------------------
+;;; Rational arguments large enough to need several terms combined, and
+;;; inverse sines and cosines of rationals.  The expected digits were
+;;; computed independently of this library.
+;;; -------------------------------------------------------------------
+
+(defun decimal-digits (number n)
+  "Return the decimal expansion of NUMBER, an LFT-STREAM, to N places."
+  (with-output-to-string (stream)
+    (let ((lft::*print-lft-stream-length* n))
+      (lft::print-lft-stream-as-decimal number stream))))
+
+(defun starts-with? (prefix string)
+  "True if STRING is a string that begins with PREFIX."
+  (and (stringp string)
+       (eql (mismatch prefix string) (length prefix))))
+
+(test exp-of-large-rational
+  (is (starts-with? "1970071114017046993888879352243323125316937985323845789952802991385063850782441193474978076563026889930963817987520226935982981730544612899232627836601528252323205351695845667561922715676027880714224668263140068551685086"
+                    (guarded (decimal-digits (exp 1000) 20))))
+  (dolist (x '(2 201/100 5 50 499/3 -7/3 -300))
+    (is (close-to? (to-double x) (guarded-double (log (exp x))))))
+  ;; Just above the limit, the argument is halved.
+  (let ((lft::*exp-rat-limit* 3))
+    (is (close-to? (cl:exp 7d0) (guarded-double (exp 7))))))
+
+(test trigonometric-functions-of-large-rationals
+  (dolist (x '(1 3/2 2 5/2 3 -4 22 355/7 99 100 201 -1000 123456))
+    (let ((double (to-double x)))
+      (is (close-to? (cl:sin double) (guarded-double (sin x))))
+      (is (close-to? (cl:cos double) (guarded-double (cos x))))
+      (is (close-to? 1d0 (/ (guarded-double (tan x)) (cl:tan double)))))))
+
+(test arcsine-and-arccosine-of-rationals
+  (is (starts-with? "0.339836909454121937096392513391764066388244690332458071431923"
+                    (guarded (decimal-digits (asin 1/3) 60))))
+  (is (starts-with? "1.119769514998634186686677055845399615895162186403302882375681"
+                    (guarded (decimal-digits (asin 9/10) 60))))
+  (dolist (x '(-1 -999/1000 -3/5 -1/3 0 1/1000 1/2 3/5 7/10 71/100 9/10 1))
+    (is (close-to? (cl:asin (to-double x)) (guarded-double (asin x))))
+    (is (close-to? (cl:acos (to-double x)) (guarded-double (acos x)))))
+  (is (of-type? 'error (guarded (asin -3/2))))
+  (is (of-type? 'error (guarded (acos -3/2)))))
+
+;;; -------------------------------------------------------------------
+;;; Infinite results
+;;; -------------------------------------------------------------------
+
+(test atanh-of-one-signals-division-by-zero
+  (is (of-type? 'division-by-zero (guarded (atanh 1))))
+  (is (of-type? 'division-by-zero (guarded (atanh -1))))
+  (is (of-type? 'division-by-zero (guarded (atanh 1.0))))
+  (is (of-type? 'division-by-zero (guarded (atanh (exact-stream 1)))))
+  (is (of-type? 'division-by-zero (guarded (atanh (exact-stream -1))))))
+
+(test using-quotient-by-exact-zero-signals-error
+  (dolist (numerator (list 5 (exact-stream 1) lft:pi (- lft:pi)))
+    (let ((quotient (/ numerator (exact-stream 0))))
+      (is (of-type? 'division-by-zero (guarded-double quotient)))
+      (is (of-type? 'division-by-zero (guarded (floor quotient))))
+      (is (of-type? 'division-by-zero (guarded (princ-to-string quotient)))))))

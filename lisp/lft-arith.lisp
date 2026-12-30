@@ -116,10 +116,14 @@ exact rational halfway between two integers."
   (define-remainder mod floor)
   (define-remainder rem truncate))
 
+(defparameter *exp-rat-limit* 5000
+  "EXP-RAT halves arguments greater than this, because the time that
+%EXP-RAT takes to start grows faster than its argument.")
+
 (defun exp-rat (rat)
   (cond ((minusp rat) (reciprocal (exp-rat (negate rat))))
         ((zerop rat) 1)
-        ((> rat 2) (%square-lft-stream (exp-rat (/ rat 2))))
+        ((> rat *exp-rat-limit*) (%square-lft-stream (exp-rat (/ rat 2))))
         (t (%exp-rat rat))))
 
 (defun exp-lft-stream (lft-stream)
@@ -182,8 +186,10 @@ signal DIVISION-BY-ZERO if the argument is an exact zero."
     (lft-stream-minus-p
      lft-stream
      (lambda (refined)
-       (declare (ignore refined))
-       (error "Cannot take the log of a negative number."))
+       ;; An exact infinity has no particular sign.
+       (if (exact-infinity? (stream-car refined))
+           (error 'division-by-zero)
+           (error "Cannot take the log of a negative number.")))
      (lambda (refined)
        (lft-stream-less-than-rat
         refined 1
@@ -357,10 +363,14 @@ and arguments such as 1/2 and 3 are likely to arise that way."
      (error "Cannot take the square root of a negative number."))
    #'sqrt-lft-stream))
 
+(defparameter *tan-rat-limit* 100
+  "TAN-RAT halves arguments greater than this, because the time that
+%RAT-TAN takes to start grows faster than its argument.")
+
 (defun tan-rat (rat)
   (cond ((< rat 0) (negate (tan-rat (- rat))))
         ((zerop rat) 0)
-        ((<= rat 1) (%rat-tan rat))
+        ((<= rat *tan-rat-limit*) (%rat-tan rat))
         (t
          ;; (2 tan(x/2))/(1 - tan(x/2)^2)
          (let ((tan-half (tan-rat (/ rat 2))))
@@ -471,14 +481,25 @@ which of X and Y is larger, which would not terminate if they were equal."
     (double-float (atan-rat y (rational x)))
     (cl:rational (atan-rat y x))))
 
+(defun atan-sqrt-rat (rat)
+  "Return the arctangent of the square root of the positive rational RAT.
+This needs only one irrational multiplication, so it is much faster than
+taking the ATAN of an irrational LFT-STREAM."
+  (check-type rat (cl:rational (0) cl:*))
+  (if (> rat 1)
+      (- pi/2 (atan-sqrt-rat (reciprocal rat)))
+      (* (sqrt rat) (%atan-quotient rat))))
+
 (defun arccos-rat (rational)
-  ;; acos(x) = atan2(sqrt(1 - x^2), x); using the two-argument ATAN
-  ;; directly (rather than dividing sqrt(1-x^2) by x first) avoids a
-  ;; division by zero at x = 0 and correctly handles negative x.
-  (cond ((= rational 1) 0)
-        ((= rational -1) pi)
+  "Return the arccosine of RATIONAL, as acos(x) = atan(sqrt((1 - x^2)/x^2))
+for x > 0."
+  (cond ((> (abs rational) 1)
+         (error "Cannot take the arccosine of a number outside [-1, 1]."))
+        ((minusp rational) (- pi (arccos-rat (- rational))))
         ((zerop rational) pi/2)
-        (t (atan (sqrt (- 1 (square rational))) rational))))
+        ((= rational 1) 0)
+        (t (let ((square (square rational)))
+             (atan-sqrt-rat (/ (- 1 square) square))))))
 
 (defun arccos-lft-stream (lft-stream)
   (atan
@@ -497,13 +518,15 @@ which of X and Y is larger, which would not terminate if they were equal."
   (arccos-lft-stream x))
 
 (defun arcsin-rat (rational)
-  ;; asin(x) = atan2(x, sqrt(1 - x^2)); see ARCCOS-RAT for why the
-  ;; two-argument ATAN is used instead of dividing first. x = 0 is
-  ;; special-cased because SQRT(1) produces a degenerate stream.
-  (cond ((zerop rational) 0)
+  "Return the arcsine of RATIONAL, as asin(x) = atan(sqrt(x^2/(1 - x^2)))
+for x > 0."
+  (cond ((> (abs rational) 1)
+         (error "Cannot take the arcsine of a number outside [-1, 1]."))
+        ((minusp rational) (negate (arcsin-rat (- rational))))
+        ((zerop rational) 0)
         ((= rational 1) pi/2)
-        ((= rational -1) (negate pi/2))
-        (t (atan rational (sqrt (- 1 (square rational)))))))
+        (t (let ((square (square rational)))
+             (atan-sqrt-rat (/ square (- 1 square)))))))
 
 (defun arcsin-lft-stream (lft-stream)
   (atan
@@ -617,13 +640,17 @@ which of X and Y is larger, which would not terminate if they were equal."
   (acosh-lft-stream number))
 
 (defun atanh-lft-stream (lft-stream)
-  (funcall (lft-multiply-by-rat 1/2)
-           (log-lft-stream
-            (funcall lft-sign-infinity lft-stream))))
+  (if (zerop (- 1 (square lft-stream)))
+      (error 'division-by-zero)
+      (funcall (lft-multiply-by-rat 1/2)
+               (log-lft-stream
+                (funcall lft-sign-infinity lft-stream)))))
 
 (defun atanh-rat (rat)
-  (funcall (lft-multiply-by-rat 1/2)
-           (log (funcall lft-sign-infinity rat))))
+  (if (= (abs rat) 1)
+      (error 'division-by-zero)
+      (funcall (lft-multiply-by-rat 1/2)
+               (log (funcall lft-sign-infinity rat)))))
 
 (defmethod atanh ((number cl:rational))
   (atanh-rat number))

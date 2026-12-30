@@ -421,3 +421,20 @@
   (is (eql 3 (lft::evaluate-bilft 1 1 -1 -1  0 1 0 -1  1 1 2 1)))
   ;; x/y at (0, 0) depends on the direction of approach
   (is (eq 'lft:infinity (lft::evaluate-bilft 0 1 0 0  0 0 1 0  0 1 0 1))))
+
+;;; -------------------------------------------------------------------
+;;; Common powers of two are removed all at once
+;;; -------------------------------------------------------------------
+
+(test canonicalization-removes-common-powers-of-two
+  (let ((big (cl:expt 2 1000)))
+    (dolist (lowest? '(nil t))
+      (let ((lft::*reduce-to-lowest* lowest?))
+        (is (equal '(-3 1 0 5)
+                   (lft::canonicalize-lft-coefficients
+                    (cl:* 3 big) (cl:- big) 0 (cl:* -5 big) #'list)))
+        (is (equal '(0 0 0 0) (lft::canonicalize-lft-coefficients 0 0 0 0 #'list)))
+        (is (equal '(-1 2 -3 4 0 0 5 -6)
+                   (lft::canonicalize-bilft-coefficients
+                    big (cl:* -2 big) (cl:* 3 big) (cl:* -4 big)
+                    0 0 (cl:* -5 big) (cl:* 6 big) #'list)))))))

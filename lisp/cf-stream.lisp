@@ -13,12 +13,17 @@
                   :delayed-cdr (delay ,stream-cdr)))
 )
 
+(defun cf-stream-negative? (cf-stream)
+  "True if the first non-zero coefficient of CF-STREAM is negative."
+  (cond ((empty-stream? cf-stream) nil)
+        ((zerop (stream-car cf-stream)) (cf-stream-negative? (stream-cdr cf-stream)))
+        (t (minusp (stream-car cf-stream)))))
+
 (defun cf-stream->lft-stream (cf-stream)
+  "Return the LFT-STREAM equal to CF-STREAM.  The non-zero coefficients
+must all have the same sign, or the result may be wrong."
   (cond ((empty-stream? cf-stream) the-empty-stream)
-        ((or (minusp (stream-car cf-stream))
-             (and (zerop (stream-car cf-stream))
-                  (not (empty-stream? (stream-cdr cf-stream)))
-                  (minusp (stream-car (stream-cdr cf-stream)))))
+        ((cf-stream-negative? cf-stream)
          (cons-lft-stream (make-lft -1 0
                                      0 1)
                           (cf-stream->lft-stream (negate cf-stream))))
@@ -188,7 +193,11 @@ terminate."
                             (cf-stream-prefix (stream-car approximations)
                                               (stream-car (stream-cdr approximations)))
                             n-accepted)))
-             (cf-stream-append2-delayed
-              accepted
-              (delay (next (stream-cdr approximations)
-                           (+ n-accepted (cf-stream-length accepted))))))))))
+             (if (empty-stream? accepted)
+                 ;; Iterate.  Delaying this would nest one FORCE for each
+                 ;; approximation that settles nothing.
+                 (next (stream-cdr approximations) n-accepted)
+                 (cf-stream-append2-delayed
+                  accepted
+                  (delay (next (stream-cdr approximations)
+                               (+ n-accepted (cf-stream-length accepted)))))))))))

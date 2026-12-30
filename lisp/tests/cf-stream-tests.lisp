@@ -248,3 +248,32 @@
                        (lft::cf-stream-truncate
                         (lft:limit-stream->cf-stream (golden-ratio-approximations 1 1))
                         8))))))
+
+;;; -------------------------------------------------------------------
+;;; Slowly converging limits, and negative values after leading zeros
+;;; -------------------------------------------------------------------
+
+(defun leibniz-sums (n sum)
+  "Return the stream of partial sums of 4 - 4/3 + 4/5 - ..., from SUM on.
+N is the index of the next term."
+  (lft::cons-stream sum
+                    (leibniz-sums (cl:+ n 1)
+                                  (cl:+ sum (cl:/ (if (evenp n) 4d0 -4d0)
+                                                  (cl:+ (cl:* 2 n) 1))))))
+
+(test limit-stream-that-converges-slowly
+  ;; The second coefficient takes hundreds of approximations.  They used
+  ;; to be nested, which exhausted the stack.
+  (is (equal '(3 7)
+             (guarded
+               (cf-stream->list
+                (lft::cf-stream-truncate
+                 (lft:limit-stream->cf-stream (leibniz-sums 1 4d0)) 2))))))
+
+(test sign-after-leading-zeros
+  (is (equal "#<CF-STREAM -3.>"
+             (guarded (princ-to-string (lft::coefficients->cf-stream '(0 0 -3))))))
+  (is (equal "#<CF-STREAM -3.5>"
+             (guarded (princ-to-string (lft::coefficients->cf-stream '(0 0 -3 -2))))))
+  (is (equal "#<CF-STREAM 3.>"
+             (guarded (princ-to-string (lft::coefficients->cf-stream '(0 0 3)))))))

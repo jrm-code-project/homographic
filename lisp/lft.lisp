@@ -639,42 +639,44 @@ depends on the direction of approach."
 (defparameter *reduce-to-lowest* nil
   "If T, use the GCD to reduce the coefficients of a LFT to lowest terms.")
 
+(defun common-powers-of-two (bits)
+  "Return the number of trailing zero bits in the non-zero integer BITS.
+If BITS is the LOGIOR of several integers, this is the exponent of the
+largest power of two that divides all of them."
+  (- (integer-length (logand bits (- bits))) 1))
+
 (defun canonicalize-lft-coefficients (a b
                                       c d receiver)
-  (cond ((or (minusp c)
-             (and (zerop c)
-                  (minusp d)))
-         (canonicalize-lft-coefficients (- a) (- b)
-                                        (- c) (- d) receiver))
-        ;; All zero coefficients can be halved forever, so stop here.
-        ((and (zerop a) (zerop b) (zerop c) (zerop d))
-         (funcall receiver
-                  a b
-                  c d))
-        ((unimodular? a b
-                      c d)
-         (funcall receiver
-                  a b
-                  c d))
-
-        (*reduce-to-lowest*
-         (let ((gcd (gcd a b c d)))
-           (if (> gcd 1)
-               (funcall receiver
-                        (/ a gcd) (/ b gcd)
-                        (/ c gcd) (/ d gcd))
+  "Call RECEIVER on coefficients that represent the same LFT, with the
+sign chosen so that the denominator does not start with a negative
+coefficient, and with common factors removed: all of them if
+*REDUCE-TO-LOWEST* is true, otherwise only the powers of two."
+  (if (or (minusp c)
+          (and (zerop c)
+               (minusp d)))
+      (canonicalize-lft-coefficients (- a) (- b)
+                                     (- c) (- d) receiver)
+      (let ((bits (logior a b c d)))
+        (cond ((zerop bits)
                (funcall receiver
                         a b
-                        c d))))
-        ((and (evenp a)
-              (evenp b)
-              (evenp c)
-              (evenp d))
-         (canonicalize-lft-coefficients (/ a 2) (/ b 2)
-                                        (/ c 2) (/ d 2) receiver))
-        (t (funcall receiver
-                    a b
-                    c d))))
+                        c d))
+              (*reduce-to-lowest*
+               (let ((gcd (gcd a b c d)))
+                 (funcall receiver
+                          (/ a gcd) (/ b gcd)
+                          (/ c gcd) (/ d gcd))))
+              ((oddp bits)
+               (funcall receiver
+                        a b
+                        c d))
+              (t
+               ;; Shift once.  Halving repeatedly copies every
+               ;; coefficient once for each power of two.
+               (let ((shift (- (common-powers-of-two bits))))
+                 (funcall receiver
+                          (ash a shift) (ash b shift)
+                          (ash c shift) (ash d shift))))))))
 
 (defun %make-lft (a b c d)
   (canonicalize-lft-coefficients
@@ -749,43 +751,35 @@ depends on the direction of approach."
 (eval-when (:compile-toplevel :load-toplevel :execute)
 
 (defun canonicalize-bilft-coefficients (a b c d e f g h receiver)
-  (cond ((or (minusp e)
-             (and (zerop e)
-                  (or (minusp f)
-                      (and (zerop f)
-                           (or (minusp g)
-                               (and (zerop g)
-                                    (minusp h)))))))
-         (canonicalize-bilft-coefficients (- a) (- b) (- c) (- d)
-                                          (- e) (- f) (- g) (- h) receiver))
-        ;; All zero coefficients can be halved forever, so stop here.
-        ((and (zerop a) (zerop b) (zerop c) (zerop d)
-              (zerop e) (zerop f) (zerop g) (zerop h))
-         (funcall receiver
-                  a b c d
-                  e f g h))
-        (*reduce-to-lowest*
-         (let ((gcd (gcd a b c d e f g h)))
-           (if (> gcd 1)
-               (funcall receiver
-                        (/ a gcd) (/ b gcd) (/ c gcd) (/ d gcd)
-                        (/ e gcd) (/ f gcd) (/ g gcd) (/ h gcd))
+  "Like CANONICALIZE-LFT-COEFFICIENTS, but for the coefficients of a BILFT."
+  (if (or (minusp e)
+          (and (zerop e)
+               (or (minusp f)
+                   (and (zerop f)
+                        (or (minusp g)
+                            (and (zerop g)
+                                 (minusp h)))))))
+      (canonicalize-bilft-coefficients (- a) (- b) (- c) (- d)
+                                       (- e) (- f) (- g) (- h) receiver)
+      (let ((bits (logior a b c d e f g h)))
+        (cond ((zerop bits)
                (funcall receiver
                         a b c d
-                        e f g h))))
-        ((and (evenp a)
-              (evenp b)
-              (evenp c)
-              (evenp d)
-              (evenp e)
-              (evenp f)
-              (evenp g)
-              (evenp h))
-         (canonicalize-bilft-coefficients (/ a 2) (/ b 2) (/ c 2) (/ d 2)
-                                          (/ e 2) (/ f 2) (/ g 2) (/ h 2) receiver))
-        (t (funcall receiver
-                    a b c d
-                    e f g h))))
+                        e f g h))
+              (*reduce-to-lowest*
+               (let ((gcd (gcd a b c d e f g h)))
+                 (funcall receiver
+                          (/ a gcd) (/ b gcd) (/ c gcd) (/ d gcd)
+                          (/ e gcd) (/ f gcd) (/ g gcd) (/ h gcd))))
+              ((oddp bits)
+               (funcall receiver
+                        a b c d
+                        e f g h))
+              (t
+               (let ((shift (- (common-powers-of-two bits))))
+                 (funcall receiver
+                          (ash a shift) (ash b shift) (ash c shift) (ash d shift)
+                          (ash e shift) (ash f shift) (ash g shift) (ash h shift))))))))
 
 (defun %make-bilft (a b c d
                     e f g h)
@@ -1095,9 +1089,13 @@ that is not a rational.")
          (zerop (slot-value object 'f))
          (zerop (slot-value object 'g))
          (zerop (slot-value object 'h))
-         (= (slot-value object 'a) (slot-value object 'b)
-            (slot-value object 'c) (slot-value object 'd))
-         (not (zerop (slot-value object 'd))))))
+         ;; The numerator must not be zero anywhere.  Its coefficients
+         ;; need not be equal, because dividing an irrational by an
+         ;; exact zero gives an infinity too.
+         (or (and (plusp (slot-value object 'a)) (plusp (slot-value object 'b))
+                  (plusp (slot-value object 'c)) (plusp (slot-value object 'd)))
+             (and (minusp (slot-value object 'a)) (minusp (slot-value object 'b))
+                  (minusp (slot-value object 'c)) (minusp (slot-value object 'd)))))))
 
 ;;;
 ;;; Workhorse functions
