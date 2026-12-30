@@ -605,3 +605,20 @@ pi, the multiples of which are subtracted."
                            (lambda () (tan (- x)))))
         (is (equal (digits thunk 10000 200)
                    (digits thunk 1 4)))))))
+
+(test functions-of-huge-irrationals
+  "The first digit of a huge or tiny value has all of its magnitude."
+  (is (close-to? 1.0d0 (guarded-double (tanh (exp 12)))))
+  (is (close-to? 1.0d0 (guarded-double (tanh (exp lft:pi)))))
+  (is (eql 0.0d0 (guarded-double (/ 1 (expt lft:pi 100000)))))
+  (is (close-to? 1.0d0 (guarded-double (/ (expt lft:pi 100001)
+                                          (* lft:pi (expt lft:pi 100000)))))))
+
+(test log-of-huge-and-tiny-arguments
+  (is (close-to? 4000.0d0 (guarded-double (log (exp 4000)))))
+  (is (close-to? -4000.0d0 (guarded-double (log (exp -4000)))))
+  (is (close-to? 20000.0d0 (guarded-double (log (exp 20000)))))
+  (is (close-to? 69314.71805599453d0 (guarded-double (log (cl:expt 2 100000)))))
+  (is (close-to? 69315.81666828320d0 (guarded-double (log (cl:* 3 (cl:expt 2 100000))))))
+  (is (close-to? -69315.81666828320d0
+                 (guarded-double (log (cl:/ 1 (cl:* 3 (cl:expt 2 100000))))))))

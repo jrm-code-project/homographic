@@ -255,7 +255,222 @@ fractional part, which is THE-EMPTY-STREAM if it is known to be zero."
 (defun lft-digit-zero (object)
   (funcall lft-digit-zero object))
 
+(defun lft-digit (n-bits index)
+  "Return the LFT that is equivalent to N-BITS of the one-bit digits.
+
+Let u = (x - 1)/(x + 1), which maps [0, infinity] to [-1, 1].  The digit
+stands for the interval of u from (INDEX - 1)/2^N-BITS to
+(INDEX + 1)/2^N-BITS.  INDEX must be between -2^N-BITS and 2^N-BITS,
+exclusive.  The one-bit digits LFT-DIGIT-LOW, LFT-DIGIT-ZERO and
+LFT-DIGIT-HIGH have the indexes -1, 0 and 1."
+  (check-type n-bits (integer 0 cl:*))
+  (check-type index integer)
+  (let ((above (cl:+ (ash 1 n-bits) index))
+        (below (cl:- (ash 1 n-bits) index)))
+    (make-lft (cl:+ above 1) (cl:- above 1)
+              (cl:- below 1) (cl:+ below 1))))
+
+(defun call-with-fraction-bounds (numerator denominator precision receiver)
+  "Call RECEIVER with integers LOW and HIGH, such that NUMERATOR divided by
+(NUMERATOR + DENOMINATOR) is between LOW/2^PRECISION and HIGH/2^PRECISION.
+Neither argument may be negative, and they may not both be zero.
+
+Only the leading bits of the arguments are examined, so the cost depends on
+PRECISION and not on their size.  If PRECISION is at most 28, everything
+after the initial shift is fixnum arithmetic."
+  (declare (type (integer 0) numerator denominator)
+           (type (integer 1) precision))
+  (let* ((sum (cl:+ numerator denominator))
+         (shift (cl:max 0 (cl:- (integer-length sum) (cl:+ precision 4))))
+         (leading-numerator (ash numerator (cl:- shift)))
+         (leading-sum (ash sum (cl:- shift)))
+         ;; The bits shifted out are worth less than 1.
+         (slack (if (cl:zerop shift) 0 1)))
+    (funcall receiver
+             (values (cl:floor (ash leading-numerator precision)
+                               (cl:+ leading-sum slack)))
+             (cl:min (ash 1 precision)
+                     (values (cl:ceiling (ash (cl:+ leading-numerator slack) precision)
+                                         leading-sum))))))
+
+(defgeneric call-with-range-bounds (object precision receiver)
+  (:documentation "Call RECEIVER with integers LOW and HIGH, such that
+v/(v + 1) is between LOW/2^PRECISION and HIGH/2^PRECISION for every value v
+of OBJECT, an LFT or BILFT, when its operands range over [0, infinity].
+Every coefficient of OBJECT must be non-negative, and its range must be
+within [0, infinity].")
+  (:method ((lft lft) precision receiver)
+    (call-with-fraction-bounds
+     (slot-value lft 'a) (slot-value lft 'c) precision
+     (lambda (low-1 high-1)
+       (call-with-fraction-bounds
+        (slot-value lft 'b) (slot-value lft 'd) precision
+        (lambda (low-2 high-2)
+          (funcall receiver (cl:min low-1 low-2) (cl:max high-1 high-2)))))))
+  (:method ((bilft bilft) precision receiver)
+    ;; The extreme values are at the corners.
+    (flet ((call-with-pair (numerator-1 denominator-1 numerator-2 denominator-2 receiver)
+             (call-with-fraction-bounds
+              numerator-1 denominator-1 precision
+              (lambda (low-1 high-1)
+                (call-with-fraction-bounds
+                 numerator-2 denominator-2 precision
+                 (lambda (low-2 high-2)
+                   (funcall receiver (cl:min low-1 low-2) (cl:max high-1 high-2))))))))
+      (call-with-pair
+       (slot-value bilft 'a) (slot-value bilft 'e)
+       (slot-value bilft 'b) (slot-value bilft 'f)
+       (lambda (low-1 high-1)
+         (call-with-pair
+          (slot-value bilft 'c) (slot-value bilft 'g)
+          (slot-value bilft 'd) (slot-value bilft 'h)
+          (lambda (low-2 high-2)
+            (funcall receiver (cl:min low-1 low-2) (cl:max high-1 high-2)))))))))
+
+(defgeneric non-negative-range? (object)
+  (:documentation "True if the coefficients of OBJECT, an LFT or BILFT, are
+all non-negative and its range is within [0, infinity].")
+  (:method ((lft lft))
+    (and (range? lft)
+         (not (minusp (slot-value lft 'a)))
+         (not (minusp (slot-value lft 'b)))
+         (not (minusp (slot-value lft 'c)))
+         (not (minusp (slot-value lft 'd)))))
+  (:method ((bilft bilft))
+    (and (range? bilft)
+         (not (minusp (slot-value bilft 'a)))
+         (not (minusp (slot-value bilft 'b)))
+         (not (minusp (slot-value bilft 'c)))
+         (not (minusp (slot-value bilft 'd)))
+         (not (minusp (slot-value bilft 'e)))
+         (not (minusp (slot-value bilft 'f)))
+         (not (minusp (slot-value bilft 'g)))
+         (not (minusp (slot-value bilft 'h))))))
+
+(defun ratio-exponent (numerator denominator)
+  "Return an integer K such that NUMERATOR/DENOMINATOR > 2^K, or NIL if the
+ratio is infinite.  NUMERATOR must be positive unless DENOMINATOR is, and
+neither may be negative.  This is within 2 of the largest such integer, if
+NUMERATOR is not zero, and takes no arithmetic on the arguments."
+  (declare (type (integer 0) numerator denominator))
+  (cond ((cl:zerop denominator) nil)
+        ;; Zero is not greater than any power, but any negative answer will do.
+        ((cl:zerop numerator) -1)
+        (t (cl:- (integer-length numerator) (integer-length denominator) 1))))
+
+(defun minimum-exponent (&rest exponents)
+  "Return the least of EXPONENTS, ignoring any that are NIL, or 0 if all are."
+  (let ((finite (remove nil exponents)))
+    (if (null finite)
+        0
+        (fold-left #'cl:min (first finite) (rest finite)))))
+
+(defgeneric try-decompose-scale (object minimum if-success if-failure)
+  (:documentation "If every value of OBJECT, an LFT or BILFT, is known to be
+greater than 2^K, or every one less than 2^-K, where K is at least MINIMUM,
+call IF-SUCCESS with 2^K (x + 1) or its mirror image x/(2^K (x + 1)), and the
+remaining factor.  Otherwise call IF-FAILURE.  The coefficients of OBJECT must
+be non-negative.
+
+This is for huge and tiny values.  A digit from LFT-DIGIT would do, but these
+need only shifts and subtractions, and if the size of the coefficients of
+OBJECT is due to a power of two, it cancels out of the factor.")
+  (:method ((lft lft) minimum if-success if-failure)
+    (let ((a (slot-value lft 'a))
+          (b (slot-value lft 'b))
+          (c (slot-value lft 'c))
+          (d (slot-value lft 'd)))
+      (let ((above (minimum-exponent (ratio-exponent a c) (ratio-exponent b d))))
+        (if (cl:>= above minimum)
+            (flet ((numerator* (n d) (cl:- n (ash d above))))
+              (funcall if-success (make-lft (ash 1 above) (ash 1 above)
+                                       0 1)
+                       (make-lft (numerator* a c) (numerator* b d)
+                                 (ash c above) (ash d above))))
+            (let ((below (minimum-exponent (ratio-exponent c a) (ratio-exponent d b))))
+              (if (cl:>= below minimum)
+                  (flet ((denominator* (n d) (cl:- d (ash n below))))
+                    (funcall if-success (make-lft 1 0
+                                         (ash 1 below) (ash 1 below))
+                             (make-lft (ash a below) (ash b below)
+                                       (denominator* a c) (denominator* b d))))
+                  (funcall if-failure)))))))
+  (:method ((bilft bilft) minimum if-success if-failure)
+    (let ((a (slot-value bilft 'a))
+          (b (slot-value bilft 'b))
+          (c (slot-value bilft 'c))
+          (d (slot-value bilft 'd))
+          (e (slot-value bilft 'e))
+          (f (slot-value bilft 'f))
+          (g (slot-value bilft 'g))
+          (h (slot-value bilft 'h)))
+      (let ((above (minimum-exponent (ratio-exponent a e) (ratio-exponent b f)
+                                     (ratio-exponent c g) (ratio-exponent d h))))
+        (if (cl:>= above minimum)
+            (flet ((numerator* (n d) (cl:- n (ash d above))))
+              (funcall if-success (make-lft (ash 1 above) (ash 1 above)
+                                       0 1)
+                       (make-bilft (numerator* a e) (numerator* b f)
+                                   (numerator* c g) (numerator* d h)
+                                   (ash e above) (ash f above)
+                                   (ash g above) (ash h above))))
+            (let ((below (minimum-exponent (ratio-exponent e a) (ratio-exponent f b)
+                                           (ratio-exponent g c) (ratio-exponent h d))))
+              (if (cl:>= below minimum)
+                  (flet ((denominator* (n d) (cl:- d (ash n below))))
+                    (funcall if-success (make-lft 1 0
+                                         (ash 1 below) (ash 1 below))
+                             (make-bilft (ash a below) (ash b below)
+                                         (ash c below) (ash d below)
+                                         (denominator* a e) (denominator* b f)
+                                         (denominator* c g) (denominator* d h))))
+                  (funcall if-failure))))))))
+
+(defparameter *digit-precisions* '(28 112 448 1792 7168)
+  "The precisions, in increasing order, with which TRY-DECOMPOSE-DIGITS
+examines a range.  The first should be at most 28; see
+CALL-WITH-FRACTION-BOUNDS.  The last limits the size of a digit, because it
+would be a waste to compute a million bits for a consumer that needs 53.")
+
+(defun try-decompose-digits (lft if-success if-failure)
+  "If at least two bits of LFT, an LFT or BILFT, are already determined,
+call IF-SUCCESS with a digit LFT that has nearly all of the determined bits,
+up to a limit, and the remaining factor.  Otherwise call IF-FAILURE, but that
+does not mean that no digit is possible: the bounds used here are slightly too
+wide to tell if the range just fits into a one-bit digit."
+  (let next ((precisions *digit-precisions*))
+    (destructuring-bind (precision . more-precisions) precisions
+      (call-with-range-bounds
+       lft precision
+       (lambda (low high)
+         ;; 2^-N-BITS is at least the width of the range of u.  Then some
+         ;; digit of that size contains the range, wherever it is.
+         (let* ((width (cl:- high low))
+                (n-bits (cl:- precision 1 (integer-length (cl:- width 1)))))
+           (flet ((emit ()
+                    (let* ((limit (cl:- (ash 1 n-bits) 1))
+                           (center (cl:- (values (cl:round (cl:+ low high)
+                                                           (ash 1 (cl:- precision n-bits))))
+                                         (ash 1 n-bits)))
+                           (digit (lft-digit n-bits (cl:max (cl:- limit)
+                                                            (cl:min limit center)))))
+                      (funcall if-success digit (funcall (inverse-lft digit) lft)))))
+             (cond ((or (cl:zerop width) ; an exact constant or infinity
+                        (cl:< n-bits 2))
+                    (funcall if-failure))
+                   ((or (null more-precisions)
+                        (cl:<= n-bits (cl:- precision 8)))
+                    (emit))
+                   ;; There may be many more bits.
+                   (t (try-decompose-scale
+                       lft (cl:- precision 8)
+                       if-success
+                       (lambda () (next more-precisions))))))))))))
+
 (defun try-decompose-digit (lft if-success if-failure)
+  "Call IF-SUCCESS with a digit LFT and the factor that it must be composed
+with to give LFT, an LFT or BILFT.  The digit has as many bits as are already
+determined.  Call IF-FAILURE if not even one is."
   (let ((value (exact-constant-value lft)))
     (if value
         ;; LFT (or BILFT, for binary-expression.lisp) is already an
@@ -273,18 +488,22 @@ fractional part, which is THE-EMPTY-STREAM if it is known to be zero."
             (multiple-value-bind (left right)
                 (decompose (if (>= value 1) lft-digit-high lft-digit-low) lft)
               (funcall if-success left right)))
-        (decompose-range?
-         lft-digit-high lft
-         if-success
-         (lambda ()
-           (decompose-range?
-            lft-digit-low lft
-            if-success
-            (lambda ()
-              (decompose-range?
-               lft-digit-zero lft
-               if-success
-               if-failure))))))))
+        (flet ((try-one-bit ()
+                 (decompose-range?
+                  lft-digit-high lft
+                  if-success
+                  (lambda ()
+                    (decompose-range?
+                     lft-digit-low lft
+                     if-success
+                     (lambda ()
+                       (decompose-range?
+                        lft-digit-zero lft
+                        if-success
+                        if-failure)))))))
+          (if (non-negative-range? lft)
+              (try-decompose-digits lft if-success #'try-one-bit)
+              (try-one-bit))))))
 
 (defun lft-stream-decompose-digit (lft-stream)
   (try-decompose-digit

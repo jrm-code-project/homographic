@@ -271,3 +271,76 @@ a double-float within EPSILON of the double-float EXPECTED."
     (dolist (n-bits '(0 1 8 64 500))
       (let ((square (cl:expt (approximate (sqrt 2) n-bits) 2)))
         (is (cl:< (cl:abs (cl:- square 2)) (cl:* 4 (cl:expt 2 (cl:- n-bits)))))))))
+
+;;; -------------------------------------------------------------------
+;;; Digits of many bits
+;;; -------------------------------------------------------------------
+
+(defun coefficients (lft)
+  (list (slot-value lft 'lft::a) (slot-value lft 'lft::b)
+        (slot-value lft 'lft::c) (slot-value lft 'lft::d)))
+
+(defun decompose-digit (lft)
+  "Return the digit and the factor, or NIL if no digit is determined."
+  (lft::try-decompose-digit lft #'values (constantly nil)))
+
+(defun count-determined-digits (lft limit)
+  "Return the number of digits that can be taken from LFT, up to LIMIT."
+  (multiple-value-bind (digit factor) (decompose-digit lft)
+    (if (or (null digit) (cl:zerop limit))
+        0
+        (cl:+ 1 (count-determined-digits factor (cl:- limit 1))))))
+
+(test lft-digit-of-one-bit
+  (is (equal (coefficients lft::lft-digit-low) (coefficients (lft::lft-digit 1 -1))))
+  (is (equal (coefficients lft::lft-digit-zero) (coefficients (lft::lft-digit 1 0))))
+  (is (equal (coefficients lft::lft-digit-high) (coefficients (lft::lft-digit 1 1)))))
+
+(test lft-digit-combines-smaller-digits
+  ;; Appending the bit e to the digit (n, c) gives the digit (n + 1, 2c + e).
+  (dolist (index '(-3 -2 -1 0 1 2 3))
+    (dolist (bit '(-1 0 1))
+      (is (equal (coefficients (cl:funcall (lft::lft-digit 2 index) (lft::lft-digit 1 bit)))
+                 (coefficients (lft::lft-digit 3 (cl:+ (cl:* 2 index) bit))))))))
+
+(test decompose-digit-emits-all-the-determined-bits
+  "The digit times the factor is the original, the factor is still within
+[0, infinity], and hardly anything is left after the first digit or two."
+  (dolist (range '((1 2) (3/2 8/5) (1/1000000 1/999999) (22/7 355/113)
+                   (1 10000000001/10000000000) (12345678901234567890 12345678901234567891)
+                   (0 1/1000000000000) (99999/100000 100001/100000)))
+    (destructuring-bind (low high) range
+      ;; X = infinity gives HIGH and x = 0 gives LOW.
+      (let ((lft (make-lft (cl:* (cl:numerator high) (cl:denominator low))
+                           (cl:* (cl:numerator low) (cl:denominator high))
+                           (cl:* (cl:denominator high) (cl:denominator low))
+                           (cl:* (cl:denominator high) (cl:denominator low)))))
+        (multiple-value-bind (digit factor) (decompose-digit lft)
+          (is (equal (coefficients lft) (coefficients (cl:funcall digit factor))))
+          (is-true (lft::non-negative-range? factor))
+          ;; An end of the range that is exactly 0 has endless digits.
+          (unless (cl:zerop low)
+            (is-true (<= (count-determined-digits lft 10) 4))))))))
+
+(test huge-values-are-scaled-in-one-step
+  ;; 2^100000 (2x + 1)/(x + 1)
+  (let ((scale (cl:expt 2 100000)))
+    (dolist (lft (list (make-lft (cl:* 2 scale) scale 1 1)
+                       (make-lft 1 1 (cl:* 2 scale) scale)))
+      (multiple-value-bind (digit factor) (decompose-digit lft)
+        (is (equal (coefficients lft) (coefficients (cl:funcall digit factor))))
+        (is-true (lft::non-negative-range? factor))
+        ;; The power of two is all in the digit.
+        (is-true (every (lambda (coefficient) (cl:< (cl:abs coefficient) 100))
+                        (coefficients factor)))))))
+
+(test decompose-digit-of-bilft
+  ;; Between 1000 and 1001.
+  (let ((bilft (make-bilft 1001 1000 1000 1000
+                           1 1 1 1)))
+    (multiple-value-bind (digit factor) (decompose-digit bilft)
+      (is-true (lft::non-negative-range? factor))
+      (dolist (x '(0 1/3 5 infinity))
+        (dolist (y '(0 1/7 9 infinity))
+          (is (eql (cl:funcall bilft x y)
+                   (cl:funcall digit (cl:funcall factor x y)))))))))

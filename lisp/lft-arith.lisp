@@ -195,22 +195,22 @@ RATIONAL-FUNCTION there as an LFT-STREAM.  Otherwise call RECEIVER with
   (exp-lft-stream number))
 
 (defun log-rat (rat)
-  (labels ((divide-down (rat powers-of-two)
-             (cond ((> rat 2) (divide-down (/ rat 2) (+ powers-of-two 1)))
-                   ;; RAT can land exactly on 1 when the original
-                   ;; argument was an exact power of two; %LOG-RAT's
-                   ;; domain excludes 1 (log(1) = 0), so handle it
-                   ;; here instead of falling through to %LOG-RAT.
-                   ((= rat 1) (* powers-of-two log2))
-                   (t (+
-                       (* powers-of-two log2)
-                       (%log-rat rat))))))
-
-    (cond ((minusp rat) (error "Cannot take the log of a negative number."))
-          ((< rat 1) (negate (log-rat (/ 1 rat))))
-          ((= rat 1) 0)
-          ((< rat 2) (%log-rat rat))
-          (t (divide-down (/ rat 2) 1)))))
+  (cond ((minusp rat) (error "Cannot take the log of a negative number."))
+        ((< rat 1) (negate (log-rat (/ 1 rat))))
+        ((= rat 1) 0)
+        ((< rat 2) (%log-rat rat))
+        (t
+         ;; log(2^k r) = k log(2) + log(r).  RAT is between 2^(k - 1) and
+         ;; 2^(k + 1), so R is between 1/2 and 2.
+         (let ((k (cl:- (integer-length (numerator rat))
+                        (integer-length (denominator rat)))))
+           (let ((r (/ rat (ash 1 k)))
+                 (k-log2 (* k log2)))
+             ;; R is exactly 1 if RAT is a power of two.  That is outside
+             ;; the domain of %LOG-RAT.
+             (if (= r 1)
+                 k-log2
+                 (+ k-log2 (log-rat r))))))))
 
 (defun %log-lft-stream-by-parts (lft-stream n-bits)
   "Return the natural logarithm of LFT-STREAM, which must be greater than
@@ -226,11 +226,44 @@ RATIONAL-FUNCTION there as an LFT-STREAM.  Otherwise call RECEIVER with
            (lambda ()
              (%log-lft-stream-by-parts (/ refined approximation) (* n-bits 2)))))))))
 
+(defun call-with-binary-exponent (lft-stream receiver)
+  "Call RECEIVER with an integer K such that LFT-STREAM/2^K is between 1 and
+64, and with the refined stream.  If LFT-STREAM is an exact infinity, K is 0.
+LFT-STREAM must be known to be positive."
+  (let* ((lft (stream-car lft-stream))
+         (a (slot-value lft 'a))
+         (b (slot-value lft 'b))
+         (c (slot-value lft 'c))
+         (d (slot-value lft 'd)))
+    (if (exact-infinity? lft)
+        (funcall receiver 0 lft-stream)
+        (let ((left (ratio-exponent (abs a) (abs c)))
+              (right (ratio-exponent (abs b) (abs d))))
+          ;; The ratios are within a factor of 4 above these powers of 2.
+          (if (and left right
+                   (not (zerop a))
+                   (not (zerop b))
+                   (<= (abs (- left right)) 4))
+              (funcall receiver (min left right) lft-stream)
+              (call-with-binary-exponent (refine-lft-stream lft-stream) receiver))))))
+
+(defparameter *log-scale-limit* 64
+  "LOG-LFT-STREAM takes out a power of 2 if its exponent is at least this.
+Otherwise a huge argument would have to be approximated to within a fraction
+of 1, which takes far more digits than its logarithm does.")
+
 (defun log-lft-stream (lft-stream)
   "Return the natural logarithm of a positive LFT-STREAM.  Like LOG-RAT,
 signal DIVISION-BY-ZERO if the argument is an exact zero."
   (flet ((log-by-parts (refined)
-           (%log-lft-stream-by-parts refined *initial-approximation-bits*)))
+           (call-with-binary-exponent
+            refined
+            (lambda (exponent refined*)
+              (if (< exponent *log-scale-limit*)
+                  (%log-lft-stream-by-parts refined* *initial-approximation-bits*)
+                  (+ (* exponent log2)
+                     (%log-lft-stream-by-parts (/ refined* (ash 1 exponent))
+                                               *initial-approximation-bits*)))))))
     (lft-stream-minus-p
      lft-stream
      (lambda (refined)

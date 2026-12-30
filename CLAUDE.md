@@ -48,6 +48,8 @@ Layers, in load order (`linear-fractional-transformation.asd` lists explicit per
 
 Everything rests on one loop. A predicate or decomposition on an LFT or BILFT looks only at its coefficients and assumes the unknown input lies in [0, ∞]. If the answer is not yet determined, the caller absorbs another term from the input (`refine-lft-stream`, `refine-disjoint`) and tries again. This is written in continuation-passing style: `lft-minus-p`, `lft-truncate`, `try-decompose-digit` and similar take `if-yes` / `if-no` / `if-unknown` thunks. The stream versions (`lft-stream-minus-p`, etc.) pass the *refined* stream to the receiver; use that one so the work is not repeated.
 
+Output is emitted as digit LFTs of any number of bits (`lft-digit`). `try-decompose-digit` works out from the corners of the range how many bits are already determined and emits them all at once, but it never asks for more input in order to make a digit bigger: `%sqrt-lft-stream` consumes its own output, and the split-argument remainders must not be forced early. Huge and tiny values are emitted as a power of two first (`try-decompose-scale`), which cancels out of the coefficients.
+
 ### Termination
 
 - Comparing two exactly equal irrational values, or testing one for zero, never terminates. This is inherent to exact real arithmetic.
