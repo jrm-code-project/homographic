@@ -117,6 +117,30 @@ so it is safe to refine an exhausted stream any number of times."
    (lambda () (funcall receive-false lft-stream))
    (lambda () (lft-stream-less-than-rat (refine-lft-stream lft-stream) rat receive-true receive-false))))
 
+(defun lft-stream-split (lft-stream low high receive-below receive-above)
+  "Call RECEIVE-BELOW if LFT-STREAM is found to be less than HIGH, or
+RECEIVE-ABOVE if it is found to be greater than LOW, whichever is known
+first.  Either may be called for a value between LOW and HIGH.
+
+Unlike a comparison with a single number, this always terminates, so use
+it to choose between methods that are both valid from LOW to HIGH."
+  (check-type low cl:rational)
+  (check-type high cl:rational)
+  (flet ((below () (funcall receive-below lft-stream))
+         (above () (funcall receive-above lft-stream)))
+    (lft-less-than-rat
+     (stream-car lft-stream) high
+     #'below
+     #'above
+     (lambda ()
+       (lft-greater-than-rat
+        (stream-car lft-stream) low
+        #'above
+        #'below
+        (lambda ()
+          (lft-stream-split (refine-lft-stream lft-stream) low high
+                            receive-below receive-above)))))))
+
 (defun lft-stream-minus-p (lft-stream receive-true receive-false)
   (lft-minus-p
    (stream-car lft-stream)
@@ -399,7 +423,40 @@ fractional part, which is THE-EMPTY-STREAM if it is known to be zero."
                          the-empty-stream
                          (%rat->lft-stream denominator remainder)))))
 
+(defun call-with-approximation (lft-stream n-bits receiver)
+  "Call RECEIVER with a rational that differs from LFT-STREAM by less than
+2^-N-BITS, and with the refined stream.  The approximation is exact if
+LFT-STREAM is known to be rational.  Signal DIVISION-BY-ZERO if it is
+infinite."
+  (let* ((lft (stream-car lft-stream))
+         (value (exact-constant-value lft))
+         (scale (ash 1 (+ n-bits 1))))
+    (if value
+        (funcall receiver value lft-stream)
+        (let ((a (slot-value lft 'a))
+              (b (slot-value lft 'b))
+              (c (slot-value lft 'c))
+              (d (slot-value lft 'd)))
+          (cond ((exact-infinity? lft) (error 'division-by-zero))
+                ;; The value lies between a/c and b/d.
+                ((and (plusp c)
+                      (plusp d)
+                      (< (* (abs (- (* a d) (* b c))) scale) (* c d)))
+                 (funcall receiver (/ (round (* b scale) d) scale) lft-stream))
+                (t (call-with-approximation (refine-lft-stream lft-stream)
+                                            n-bits receiver)))))))
+
+(defun bounded-lft-stream (low high thunk)
+  "Return the value of THUNK, an LFT-STREAM known to lie between the
+rationals LOW and HIGH.  THUNK is not called until more has to be known
+about the value than that."
+  (let ((bounds (make-lft high low
+                          1    1)))
+    (cons-lft-stream bounds (funcall (inverse-lft bounds) (funcall thunk)))))
+
 (defgeneric ->lft-stream (number)
+  (:method ((number lft-stream))
+    number)
   (:method ((number integer))
     (%rat->lft-stream number 1))
   (:method ((number cl:rational))

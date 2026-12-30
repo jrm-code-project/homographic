@@ -502,3 +502,79 @@ comparing any two of them terminates."
       (is (of-type? 'division-by-zero (guarded-double quotient)))
       (is (of-type? 'division-by-zero (guarded (floor quotient))))
       (is (of-type? 'division-by-zero (guarded (princ-to-string quotient)))))))
+
+;;; -------------------------------------------------------------------
+;;; Functions of irrational arguments.  The expected digits were computed
+;;; independently of this library.
+;;; -------------------------------------------------------------------
+
+(test functions-of-irrationals-to-many-digits
+  (is (starts-with? "4.113250378782927517173581815140304502401663943151109610068364709851509785830807327916505153401127967560470820149349216135522720223168206819436347999333"
+                    (guarded (decimal-digits (exp (sqrt 2)) 150))))
+  (is (starts-with? "0.549306144334054845697622618461262852323745278911374725867347166818747146609304483436807877406866044393985014532978932871184002112965259910526400935383"
+                    (guarded (decimal-digits (log (sqrt 3)) 150))))
+  (is (starts-with? "0.955316618124509278163857102515757754243414695010005490959698129321912045903976455387391602585628073421601903532021723898849657940231048570773047930662"
+                    (guarded (decimal-digits (atan (sqrt 2)) 150))))
+  (is (starts-with? "0.987765945992735527069134072078942655906793129516037196038763685502913723093011629399762228737955908137424776933297494252062613191818064491148236591708"
+                    (guarded (decimal-digits (sin (sqrt 2)) 150))))
+  (is (starts-with? "0.000000721354152696714241184251538217348339441574983197547941072947421366786388286675614936891474604336533746222630526525016278466185945539086879853062"
+                    (guarded (decimal-digits (exp (- (sqrt 200))) 150)))))
+
+(defun irrational (rational)
+  "Return an LFT-STREAM that is equal to RATIONAL but infinite, so that no
+comparison of it with RATIONAL ever terminates."
+  (/ (* (sqrt 2) rational (sqrt 2)) 2))
+
+;;; These used to hang, because the argument was compared with a number
+;;; that it was exactly equal to.
+(test functions-of-irrational-streams-with-rational-values
+  (let ((zero (- (sqrt 2) (sqrt 2))))
+    (is (close-to? 1d0 (guarded-double (exp zero))))
+    (is (close-to? 1d0 (guarded-double (cos zero))))
+    (is (close-to? 1d0 (guarded-double (cos (sin lft:pi)))))
+    (is (close-to? 0d0 (guarded-double (atan zero))))
+    (is (close-to? 0d0 (guarded-double (asinh zero))))
+    (is (close-to? 1.5707963267948966d0 (guarded-double (atan 1 zero))))
+    (is (close-to? -1.5707963267948966d0 (guarded-double (atan (- (sqrt 3)) zero)))))
+  (dolist (x '(1/4 5/11 1/2 1 3/2 2 3 16/5 4 5))
+    (let ((stream (irrational x))
+          (double (to-double x)))
+      (is (close-to? (cl:exp double) (guarded-double (exp stream))))
+      (is (close-to? (cl:exp (cl:- double)) (guarded-double (exp (- stream)))))
+      (is (close-to? (cl:log double) (guarded-double (log stream))))
+      (is (close-to? (cl:tan double) (guarded-double (tan stream))))
+      (is (close-to? (cl:sin (cl:- double)) (guarded-double (sin (- stream)))))
+      (is (close-to? (cl:atan double) (guarded-double (atan stream))))
+      (is (close-to? (cl:sqrt double) (guarded-double (sqrt stream))))))
+  (is (close-to? 0.6931471805599453d0 (guarded-double (asinh (exact-stream 3/4)))))
+  (is (close-to? 0.6931471805599453d0 (guarded-double (acosh (exact-stream 5/4))))))
+
+(test functions-of-large-and-small-irrationals
+  (dolist (scale '(1/1000000 1/100 100 1000000))
+    (let* ((stream (* (sqrt 2) scale))
+           (double (cl:* (cl:sqrt 2d0) scale)))
+      (is (close-to? (cl:log double) (guarded-double (log stream))))
+      (is (close-to? (cl:sin double) (guarded-double (sin stream))))
+      (is (close-to? (cl:atan double) (guarded-double (atan stream))))
+      (is (close-to? (cl:atan (cl:- double)) (guarded-double (atan (- stream)))))
+      ;; EXP is slow for arguments beyond *EXP-RAT-LIMIT*.
+      (when (cl:< scale 1000)
+        (is (close-to? (cl:exp (cl:- double)) (guarded-double (exp (- stream)))))))))
+
+(test atan-of-quotient-by-exact-zero
+  (is (close-to? 1.5707963267948966d0
+                 (guarded-double (atan (/ lft:pi (exact-stream 0)))))))
+
+(test power-of-negative-rational
+  (is (eql 64 (guarded (expt -8 2.0))))
+  (is (typep (guarded (expt -8 1/3)) '(and error (not type-error))))
+  (is (typep (guarded (expt -8.0 1/3)) '(and error (not type-error)))))
+
+;;; The sign of such a product used to be sought forever, by refining only
+;;; the operand that is zero.
+(test product-of-irrational-zero-and-reciprocal
+  (let ((zero (- (sqrt 2) (sqrt 2))))
+    (is (close-to? 0d0 (guarded-double (/ zero lft:pi))))
+    (is (close-to? 0d0 (guarded-double (* (/ 1 lft:pi) zero))))
+    (is (close-to? 1d0 (guarded-double (exp (/ (sin lft:pi) lft:pi)))))
+    (is (close-to? 1d0 (guarded-double (cos (* (sin lft:pi) (exp lft:pi))))))))

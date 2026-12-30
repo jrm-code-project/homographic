@@ -40,9 +40,9 @@ Layers, in load order (`linear-fractional-transformation.asd` lists explicit per
 
 1. `lft.lisp`: `LFT` is `(ax+b)/(cx+d)`; `BILFT` is `(axy+bx+cy+d)/(exy+fx+gy+h)`. Both have integer coefficients and are **funcallable instances**: `(funcall lft x)` dispatches through the generics `funcall-lft` / `funcall-bilft`, and later files add methods to them. Applying an LFT to a number evaluates it, to an LFT or BILFT composes, to an `lft-stream` transforms the stream.
 2. `lft-stream.lisp`: `LFT-STREAM`, a real number as a lazy infinite composition of LFTs. Also holds the series/continued-fraction expansions for rational arguments (`%exp-rat`, `%log-rat`, `%rat-atan`, `ramanujan-pi-stream`).
-3. `binary-expression.lisp`: `BINARY-EXPRESSION`, a BILFT plus two delayed input streams, used whenever two streams are combined. Also the `%…-lft-stream` functions for stream arguments, built by unfolding infinite expression trees of BILFTs.
+3. `binary-expression.lisp`: `BINARY-EXPRESSION`, a BILFT plus two delayed input streams, used whenever two streams are combined. Also Potts' expression trees for functions of a stream (`%exp-lft-stream` etc.), infinite trees of BILFTs. Only `%rat-tan` (which borrows the tangent tree) and the tests use them now; layer 5 has a faster method.
 4. `cf-stream.lisp`: `CF-STREAM`, continued-fraction coefficients, convertible to and from `LFT-STREAM`.
-5. `lft-arith.lisp`: user-facing `exp`, `log`, `expt`, trig and hyperbolic functions, comparison and integer division (`<`, `=`, `max`, `floor`, `mod`, …) of streams, and constants such as `pi`. This layer does argument reduction (halving, reciprocals, negation) to get into the domain of the `%`-prefixed kernels, whose `check-type` forms state those domains.
+5. `lft-arith.lisp`: user-facing `exp`, `log`, `expt`, trig and hyperbolic functions, comparison and integer division (`<`, `=`, `max`, `floor`, `mod`, …) of streams, and constants such as `pi`. This layer does argument reduction (halving, reciprocals, negation) to get into the domain of the `%`-prefixed kernels, whose `check-type` forms state those domains. `exp`, `log`, `tan` and `atan` of a *stream* split the argument into a rational approximation, which goes to the rational kernel, and a tiny remainder treated the same way, doubling the precision each time. The remainder's stream is wrapped in `bounded-lft-stream`, which bounds it without computing it; without that the recursion would not end.
 
 ### Refine / emit
 
@@ -54,6 +54,7 @@ Everything rests on one loop. A predicate or decomposition on an LFT or BILFT lo
 - Exact rational values are finite streams. When one is exhausted, refinement substitutes x = ∞ and the LFT or BILFT collapses to a constant. The ordinary sign and range tests cannot resolve that shape, so the code checks `exact-constant-value` first (`lft-truncate` and `lft->double` check inline; `exact-infinity?` covers an infinite constant). New predicates or decompositions need the same check or they can loop forever.
 - `the-empty-stream` is NIL, not an `lft-stream` or `cf-stream`. Check `empty-stream?` before calling methods specialized on those classes.
 - Comparisons test the sign of the difference. They also accept the same (`eq`) object on both sides, so `(= pi pi)` is true, but `(= (sqrt 2) (sqrt 2))` does not terminate.
+- To choose between methods whose domains overlap, use `lft-stream-split` with two limits, not a comparison with one number, which hangs if an irrational computation lands exactly on it.
 - Printing an `lft-stream`, `cf-stream` or `binary-expression` computes its decimal digits, so printing (including in error messages or a debugger) can hang. Binding `lft::*print-lft-stream-as-decimal*` to NIL turns this off for `lft-stream` only.
 
 ## Package pitfalls

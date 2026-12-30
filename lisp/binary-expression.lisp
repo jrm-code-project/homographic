@@ -66,16 +66,68 @@
           (refine-left binary-expression)
           (refine-right binary-expression))))
 
+(defun bilft-pole-operand (bilft)
+  "Say which operand, ranging over [0, infinity], lets BILFT take both large
+positive and large negative values:
+
+  :LEFT or :RIGHT if the denominator changes sign with that operand,
+                  whatever the other one is,
+  :EITHER         if the denominator is zero at one end of one operand, and
+                  the sign of the numerator there depends on the other,
+  NIL             otherwise, including when it is not clear."
+  (check-type bilft bilft)
+  (let ((a (slot-value bilft 'a))
+        (b (slot-value bilft 'b))
+        (c (slot-value bilft 'c))
+        (d (slot-value bilft 'd))
+        (e (slot-value bilft 'e))
+        (f (slot-value bilft 'f))
+        (g (slot-value bilft 'g))
+        (h (slot-value bilft 'h)))
+    (flet ((opposite? (left right)
+             (or (and (minusp left) (plusp right))
+                 (and (plusp left) (minusp right)))))
+      (flet ((both-infinities? (left-numerator right-numerator
+                                left-denominator right-denominator)
+               (and (cl:zerop left-denominator)
+                    (cl:zerop right-denominator)
+                    (opposite? left-numerator right-numerator))))
+        (cond ((and (plusp e) (plusp f) (plusp g) (plusp h))
+               ;; The usual case, tested first because this is an inner loop.
+               nil)
+              ((or (both-infinities? a c e g)  ; y = infinity
+                   (both-infinities? b d f h)  ; y = 0
+                   (both-infinities? a b e f)  ; x = infinity
+                   (both-infinities? c d g h)) ; x = 0
+               :either)
+              ((and (opposite? e f) (opposite? g h) (not (opposite? e g)))
+               :right)
+              ((and (opposite? e g) (opposite? f h) (not (opposite? e f)))
+               :left)
+              (t nil))))))
+
 (defun refine-disjoint (binary-expression)
-  "Refine the operand suggested by BILFT-DISJOINT?, or the other one if
-that operand is exhausted."
-  (cond ((null (slot-value binary-expression 'delayed-left))
-         (refine-right binary-expression))
-        ((null (slot-value binary-expression 'delayed-right))
-         (refine-left binary-expression))
-        ((bilft-disjoint? (slot-value binary-expression 'bilft))
-         (refine-right binary-expression))
-        (t (refine-left binary-expression))))
+  "Refine the operand that is most likely to narrow the range.
+
+That is the one suggested by BILFT-DISJOINT?, except that its suggestion is
+of no use if the other operand is what makes the range infinite.  For
+example, if the left operand of a product is an irrational zero and the
+right one might still be infinite, it would suggest the left one forever.
+
+Do not refine an operand without a reason.  It may be defined in terms of
+the result, or be an infinite regress that is meant to be examined late."
+  (if (null (slot-value binary-expression 'delayed-left))
+      (refine-right binary-expression)
+      (if (null (slot-value binary-expression 'delayed-right))
+          (refine-left binary-expression)
+          (let ((bilft (slot-value binary-expression 'bilft)))
+            (ecase (bilft-pole-operand bilft)
+              (:left (refine-left binary-expression))
+              (:right (refine-right binary-expression))
+              (:either (refine-fairly binary-expression))
+              ((nil) (if (bilft-disjoint? bilft)
+                         (refine-right binary-expression)
+                         (refine-left binary-expression))))))))
 
 (defun binary-expression-minus-p (binary-expression)
   (bilft-minus-p (slot-value binary-expression 'bilft)

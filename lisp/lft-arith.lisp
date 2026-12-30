@@ -126,19 +126,48 @@ exact rational halfway between two integers."
         ((> rat *exp-rat-limit*) (%square-lft-stream (exp-rat (/ rat 2))))
         (t (%exp-rat rat))))
 
-(defun exp-lft-stream (lft-stream)
-  (lft-stream-minus-p
-   lft-stream
-   (lambda (refined)
-     (reciprocal (exp-lft-stream (negate refined))))
-   (lambda (refined)
-     (lft-stream-greater-than-rat
-      refined 2
-      (lambda (refined*)
-        (%square-lft-stream
-         (exp-lft-stream
-          (/ refined* 2))))
-      #'%exp-lft-stream))))
+;;; EXP, LOG, TAN and ATAN of an LFT-STREAM.
+;;;
+;;; Split the argument into a rational approximation and a remainder.  The
+;;; rational part goes to the fast series for rationals, the remainder is
+;;; treated in the same way, and an addition formula combines the two.  The
+;;; precision of the approximation doubles each time, so N bits of the
+;;; result take only about log2(N) steps.
+;;;
+;;; The remainder must not be examined before it is needed, or this would
+;;; never end.  BOUNDED-LFT-STREAM supplies a bound on it in the meantime.
+
+(defparameter *initial-approximation-bits* 16
+  "The precision of the first rational approximation to the argument of a
+function of an LFT-STREAM.")
+
+(defun call-with-split-argument (lft-stream n-bits rational-function receiver)
+  "If LFT-STREAM is known to be rational, return the value of
+RATIONAL-FUNCTION there as an LFT-STREAM.  Otherwise call RECEIVER with
+
+  the value of RATIONAL-FUNCTION at a rational within 2^-N-BITS of LFT-STREAM,
+  that rational,
+  LFT-STREAM itself, refined."
+  (call-with-approximation
+   lft-stream n-bits
+   (lambda (approximation refined)
+     (let ((value (funcall rational-function approximation)))
+       (if (exact-constant-value (stream-car refined))
+           (->lft-stream value)
+           (funcall receiver value approximation refined))))))
+
+(defun exp-lft-stream (lft-stream &optional (n-bits *initial-approximation-bits*))
+  "Return the exponential of LFT-STREAM, using exp(r + s) = exp(r) exp(s)."
+  (call-with-split-argument
+   lft-stream n-bits #'exp-rat
+   (lambda (value approximation refined)
+     ;; |s| < 2^-n, so exp(s) is within 2^(1-n) of 1.
+     (let ((bound (expt 2 (- 1 n-bits))))
+       (* value
+          (bounded-lft-stream
+           (- 1 bound) (+ 1 bound)
+           (lambda ()
+             (exp-lft-stream (- refined approximation) (* n-bits 2)))))))))
 
 (defmethod exp ((number cl:rational))
   (exp-rat number))
@@ -166,23 +195,25 @@ exact rational halfway between two integers."
           ((< rat 2) (%log-rat rat))
           (t (divide-down (/ rat 2) 1)))))
 
+(defun %log-lft-stream-by-parts (lft-stream n-bits)
+  "Return the natural logarithm of LFT-STREAM, which must be greater than
+1/2, using log(rs) = log(r) + log(s)."
+  (call-with-split-argument
+   ;; R is at least 1/4, so these two bits put S within 2^-n of 1.
+   lft-stream (+ n-bits 2) #'log-rat
+   (lambda (value approximation refined)
+     (let ((bound (expt 2 (- 1 n-bits))))
+       (+ value
+          (bounded-lft-stream
+           (- bound) bound
+           (lambda ()
+             (%log-lft-stream-by-parts (/ refined approximation) (* n-bits 2)))))))))
+
 (defun log-lft-stream (lft-stream)
   "Return the natural logarithm of a positive LFT-STREAM.  Like LOG-RAT,
 signal DIVISION-BY-ZERO if the argument is an exact zero."
-  (labels ((divide-down (lft-stream powers-of-two)
-             (lft-stream-greater-than-rat
-              lft-stream 2
-              (lambda (refined*)
-                ;; The reciprocal of an exact zero.  Halving it forever
-                ;; would not bring it below 2.
-                (if (exact-infinity? (stream-car refined*))
-                    (error 'division-by-zero)
-                    (divide-down (/ refined* 2) (+ powers-of-two 1))))
-              (lambda (refined*)
-                (funcall bilft-add
-                         (* powers-of-two log2)
-                         (delay (%log-lft-stream refined*)))))))
-
+  (flet ((log-by-parts (refined)
+           (%log-lft-stream-by-parts refined *initial-approximation-bits*)))
     (lft-stream-minus-p
      lft-stream
      (lambda (refined)
@@ -191,16 +222,11 @@ signal DIVISION-BY-ZERO if the argument is an exact zero."
            (error 'division-by-zero)
            (error "Cannot take the log of a negative number.")))
      (lambda (refined)
-       (lft-stream-less-than-rat
-        refined 1
+       (lft-stream-split
+        refined 1/2 1
         (lambda (refined*)
-          (negate (log-lft-stream (reciprocal refined*))))
-        (lambda (refined*)
-          (lft-stream-greater-than-rat
-           refined* 2
-           (lambda (refined**)
-             (divide-down refined** 0))
-           #'%log-lft-stream)))))))
+          (negate (log-by-parts (reciprocal refined*))))
+        #'log-by-parts)))))
 
 (defmethod log ((number cl:rational) &optional base)
   (if base
@@ -241,17 +267,20 @@ is rational, otherwise NIL."
              (and (= (cl:expt root degree) rat) root)))))
 
 (defun rat-pow (base exponent)
-  "Return BASE, a non-negative rational, raised to the rational EXPONENT.
+  "Return BASE raised to EXPONENT, both rational.  BASE must not be negative
+unless EXPONENT is an integer.
 The integer part of EXPONENT is handled exactly, so that only a power
 between 0 and 1 has to be approximated.  A rational result is an integer
 power or a finite LFT-STREAM, because the decimal digits of an infinite
 stream with a rational value might never settle."
-  (check-type base (cl:rational 0 cl:*))
+  (check-type base (cl:rational cl:* cl:*))
   (check-type exponent (cl:rational cl:* cl:*))
   (cond ((zerop base) (cond ((minusp exponent) (error 'division-by-zero))
                             ((zerop exponent) 1) ;; ?
                             (t 0)))
         ((typep exponent 'integer) (cl:expt base exponent))
+        ((minusp base)
+         (error "Cannot raise a negative number to a power that is not an integer."))
         ((= base 1) 1)
         ((exact-root base (denominator exponent))
          (->lft-stream (cl:expt (exact-root base (denominator exponent))
@@ -339,21 +368,19 @@ stream with a rational value might never settle."
 needs more of its own output than it has produced so far and recurses
 without end, so scale the argument by powers of 4 to bring it near 1.
 
-The limits 5/11 and 16/5 are deliberately odd values: comparing an
-irrational stream with a rational it exactly equals never terminates,
-and arguments such as 1/2 and 3 are likely to arise that way."
-  (lft-stream-less-than-rat
-   lft-stream 5/11
+Any argument from 1/3 to 5 will do, so the limits can overlap."
+  (lft-stream-split
+   lft-stream 2/5 1/2
    (lambda (refined)
      (if (eql (exact-constant-value (stream-car refined)) 0)
          (->lft-stream 0)
          (/ (sqrt-lft-stream (* refined 4)) 2)))
    (lambda (refined)
-     (lft-stream-greater-than-rat
-      refined 16/5
+     (lft-stream-split
+      refined 3 4
+      #'%sqrt-lft-stream
       (lambda (refined*)
-        (* (sqrt-lft-stream (/ refined* 4)) 2))
-      #'%sqrt-lft-stream))))
+        (* (sqrt-lft-stream (/ refined* 4)) 2))))))
 
 (defmethod sqrt ((number lft-stream))
   (lft-stream-minus-p
@@ -379,21 +406,20 @@ and arguments such as 1/2 and 3 are likely to arise that way."
                     tan-half
                     tan-half)))))
 
-(defun tan-lft-stream (lft-stream)
-  (lft-stream-minus-p
-   lft-stream
-   (lambda (refined)
-     (negate (tan-lft-stream (negate refined))))
-   (lambda (refined)
-     (lft-stream-less-than-rat
-      refined 1
-      #'%tan-lft-stream
-      (lambda (refined*)
-        (let ((tan-half-x (tan-lft-stream (/ refined* 2))))
-          (funcall (make-bilft 0  1 1 0
-                               -1 0 0 1)
-                   tan-half-x
-                   tan-half-x)))))))
+(defun tan-lft-stream (lft-stream &optional (n-bits *initial-approximation-bits*))
+  "Return the tangent of LFT-STREAM, using
+tan(r + s) = (tan(r) + tan(s))/(1 - tan(r) tan(s))."
+  (call-with-split-argument
+   lft-stream n-bits #'tan-rat
+   (lambda (value approximation refined)
+     (let ((bound (expt 2 (- 1 n-bits))))
+       (funcall (make-bilft 0  1 1 0
+                            -1 0 0 1)
+                value
+                (bounded-lft-stream
+                 (- bound) bound
+                 (lambda ()
+                   (tan-lft-stream (- refined approximation) (* n-bits 2)))))))))
 
 (defmethod tan ((theta cl:rational))
   (tan-rat theta))
@@ -440,18 +466,65 @@ and arguments such as 1/2 and 3 are likely to arise that way."
         ((> y x) (- pi/2 (atan-rat x y)))
         (t (%rat-atan (/ y x)))))
 
+(defun %atan-lft-stream-by-parts (lft-stream n-bits)
+  "Return the arctangent of LFT-STREAM, between -pi/2 and pi/2, using
+atan(x) = atan(r) + atan((x - r)/(1 + rx))."
+  (call-with-split-argument
+   lft-stream n-bits (lambda (rat) (atan-rat rat 1))
+   (lambda (value approximation refined)
+     (let ((bound (expt 2 (- 1 n-bits))))
+       (+ value
+          (bounded-lft-stream
+           (- bound) bound
+           (lambda ()
+             (%atan-lft-stream-by-parts
+              (funcall (make-lft 1             (- approximation)
+                                 approximation 1)
+                       refined)
+              (* n-bits 2)))))))))
+
+(defun %atan-lft-stream-principal (lft-stream)
+  "Return the arctangent of LFT-STREAM, between -pi/2 and pi/2.
+
+LFT-STREAM may be infinite, and then it cannot be approximated, so use
+the reciprocal unless LFT-STREAM is small.  An infinity counts as positive."
+  (flet ((by-parts (stream)
+           (%atan-lft-stream-by-parts stream *initial-approximation-bits*)))
+    (lft-stream-split
+     lft-stream 2 4
+     (lambda (refined)
+       (lft-stream-split
+        refined -4 -2
+        (lambda (refined*)
+          (- (negate pi/2) (by-parts (reciprocal refined*))))
+        #'by-parts))
+     (lambda (refined)
+       (- pi/2 (by-parts (reciprocal refined)))))))
+
 (defun atan-lft-stream (y x)
   "Return the angle of the point (X, Y).  X and Y are rationals or
 LFT-STREAMs, at least one of them an LFT-STREAM.
 
-In the first quadrant, use atan(r) = pi/4 + atan((r - 1)/(r + 1)) for
-r = Y/X.  This holds for all r >= 0, so there is no need to find out
-which of X and Y is larger, which would not terminate if they were equal."
-  (cond ((negative? y) (negate (atan-lft-stream (negate y) x)))
-        ((negative? x) (- pi (atan-lft-stream y (negate x))))
-        ((zerop y) 0)
-        ((zerop x) pi/2)
-        (t (+ pi/4 (atan-expression-tree (/ y x))))))
+Use whichever of X > 0, Y > 0 and Y < 0 is known first.  Any one of them
+is enough, so an irrational coordinate that is exactly zero does no harm,
+except on the negative x axis, where the angle jumps from pi to -pi."
+  (flet ((atan-quotient (left right)
+           (%atan-lft-stream-principal (/ left right)))
+         (known? (predicate lft-stream)
+           (funcall predicate (stream-car lft-stream)
+                    (constantly t) (constantly nil) (constantly nil)))
+         (exact-zero? (lft-stream)
+           (eql 0 (exact-constant-value (stream-car lft-stream)))))
+    (if (and (typep x 'cl:rational) (plusp x))
+        (atan-quotient y x)
+        (let next ((y (->lft-stream y))
+                   (x (->lft-stream x)))
+          (cond ((known? #'lft-plus-p x) (atan-quotient y x))
+                ((known? #'lft-plus-p y) (- pi/2 (atan-quotient x y)))
+                ((known? #'lft-minus-p y) (- (negate pi/2) (atan-quotient x y)))
+                ((and (exact-zero? y) (known? #'lft-minus-p x)) pi)
+                ((and (exact-zero? y) (exact-zero? x)) 0)
+                (t (next (refine-lft-stream y) (refine-lft-stream x))))))))
 
 (defmethod atan ((y lft-stream) &optional (x 1))
   (etypecase x

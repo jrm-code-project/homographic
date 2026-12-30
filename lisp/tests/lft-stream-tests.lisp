@@ -246,3 +246,28 @@ a double-float within EPSILON of the double-float EXPECTED."
     (let ((scaled (guarded (lft::lft-stream-truncate
                             (* (sqrt rational) (cl:expt 10 60))))))
       (is (eql (isqrt (cl:floor (cl:* rational (cl:expt 10 120)))) scaled)))))
+
+;;; -------------------------------------------------------------------
+;;; Splitting and approximating a stream
+;;; -------------------------------------------------------------------
+
+(test lft-stream-split-terminates-between-the-limits
+  (flet ((side (stream)
+           (guarded (lft::lft-stream-split stream 1 2 (constantly :below) (constantly :above)))))
+    (is (eq :below (side (exact-stream 1))))
+    (is (eq :above (side (exact-stream 2))))
+    (is (eq :below (side (/ (sqrt 2) 2))))
+    (is (eq :above (side (sqrt 5))))
+    (is (not (null (member (side (/ (sqrt 2) (sqrt 2))) '(:below :above)))))
+    (is (not (null (member (side (* (sqrt 2) (sqrt 2))) '(:below :above)))))))
+
+(test approximation-is-close-enough
+  (flet ((approximate (stream n-bits)
+           (guarded (lft::call-with-approximation
+                     stream n-bits (lambda (rational refined)
+                                     (declare (ignore refined))
+                                     rational)))))
+    (is (eql 1/3 (approximate (exact-stream 1/3) 4)))
+    (dolist (n-bits '(0 1 8 64 500))
+      (let ((square (cl:expt (approximate (sqrt 2) n-bits) 2)))
+        (is (cl:< (cl:abs (cl:- square 2)) (cl:* 4 (cl:expt 2 (cl:- n-bits)))))))))
