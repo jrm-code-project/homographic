@@ -51,7 +51,7 @@ Everything rests on one loop. A predicate or decomposition on an LFT or BILFT lo
 ### Termination
 
 - Comparing two exactly equal irrational values, or testing one for zero, never terminates. This is inherent to exact real arithmetic.
-- Exact rational values are finite streams. When one is exhausted, refinement substitutes x = ∞ and the LFT or BILFT collapses to a constant. The ordinary sign and range tests cannot resolve that shape, so the code checks `exact-constant-value` first (`lft-truncate` and `lft->double` check inline). New predicates or decompositions need the same check or they can loop forever.
+- Exact rational values are finite streams. When one is exhausted, refinement substitutes x = ∞ and the LFT or BILFT collapses to a constant. The ordinary sign and range tests cannot resolve that shape, so the code checks `exact-constant-value` first (`lft-truncate` and `lft->double` check inline; `exact-infinity?` covers an infinite constant). New predicates or decompositions need the same check or they can loop forever.
 - `the-empty-stream` is NIL, not an `lft-stream` or `cf-stream`. Check `empty-stream?` before calling methods specialized on those classes.
 - Printing an `lft-stream`, `cf-stream` or `binary-expression` computes its decimal digits, so printing (including in error messages or a debugger) can hang. Binding `lft::*print-lft-stream-as-decimal*` to NIL turns this off for `lft-stream` only.
 
@@ -62,7 +62,6 @@ Everything rests on one loop. A predicate or decomposition on an LFT or BILFT lo
 - Arithmetic and numeric functions come from `GENERIC-ARITHMETIC`. Extend binary `+` and `*` by adding methods to `add2` and `multiply2`, not to `+` and `*`.
 - `RATIONAL` is shadowed, so write `cl:rational` in type specifiers and method specializers. Likewise `cl:stream` for output streams (`STREAM` is the lazy stream class) and `cl:*` in compound type specifiers.
 - `LET` is `NAMED-LET`'s; `DEFUN`, `FUNCALL`, `LET*` and `MULTIPLE-VALUE-BIND` are from `SERIES`.
-- `sin` and `cos` are plain `defun`s in `lft-arith.lisp` on the symbols imported from `GENERIC-ARITHMETIC`, so loading this system replaces those functions globally.
 - Constant LFTs such as `lft-identity` use `(if (boundp 'x) x (make-lft …))`. Editing the coefficients has no effect in a running image; restart it.
 
 The test package repeats the shadowing list, so a change in `package.lisp` may need the same change in `tests/package.lisp`.
@@ -74,4 +73,4 @@ The test package repeats the shadowing list, so a change in `package.lisp` may n
 - Create lazy streams with `cons-lft-stream` / `cons-cf-stream` / `delay-lft-stream`, which delay the tail.
 - Use uppercase strings as package designators: `(in-package "LINEAR-FRACTIONAL-TRANSFORMATION")`.
 - Tests deliberately use internal symbols (`lft::foo`). There is one test file per source file, except that `tests/tests.lisp` covers `lft.lisp`; `integration-tests.lisp` covers cross-layer behaviour. These are all in the suite `lft-suite`.
-- `tests/known-bugs-tests.lisp` is a separate suite, `lft-tests:known-bugs-suite`, that asserts correct behaviour for unfixed bugs, so its tests are expected to fail. When you fix a bug, move its test into `lft-suite`.
+- Wrap a test that could hang in `guarded` or `guarded-double` (`tests/helpers.lisp`), which turn a hang or an error into an ordinary failure.

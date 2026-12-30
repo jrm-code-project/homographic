@@ -257,6 +257,10 @@ so it is safe to refine an exhausted stream any number of times."
    (lambda ()
      (lft-stream-decompose-digit (refine-lft-stream lft-stream)))))
 
+(defun infinite-lft-stream ()
+  "Return a finite LFT-STREAM whose value is exactly infinity."
+  (cons-lft-stream lft-identity the-empty-stream))
+
 (defun lft-stream->lft-digit-stream (lft-stream)
   (let ((value (exact-constant-value (stream-car lft-stream))))
     (if value
@@ -268,8 +272,10 @@ so it is safe to refine an exhausted stream any number of times."
         ;; stream constructor rather than cycling between
         ;; LFT-DIGIT-HIGH/LFT-DIGIT-LOW forever.
         (->lft-stream value)
-        (multiple-value-bind (digit remainder) (lft-stream-decompose-digit lft-stream)
-          (cons-lft-stream digit (lft-stream->lft-digit-stream remainder))))))
+        (if (exact-infinity? (stream-car lft-stream))
+            (infinite-lft-stream)
+            (multiple-value-bind (digit remainder) (lft-stream-decompose-digit lft-stream)
+              (cons-lft-stream digit (lft-stream->lft-digit-stream remainder)))))))
 
 (defparameter lft-sign-infinity
   (if (boundp 'lft-sign-infinity)
@@ -385,8 +391,19 @@ so it is safe to refine an exhausted stream any number of times."
                      (cons-lft-stream lft-digit-high (rollover (- d) (* den 4)))))))
       (cons-lft-stream lft-sign-positive (rollover p q)))))
 
+(defun sqrt-rat (rat)
+  "Return the square root of the non-negative rational RAT as an
+LFT-STREAM.  The stream is finite if the root is rational.  %SQRT-RAT
+would give an infinite stream, whose decimal digits never settle."
+  (when (minusp rat)
+    (error "Cannot take the square root of a negative number."))
+  (let ((root (/ (isqrt (numerator rat)) (isqrt (denominator rat)))))
+    (if (= (* root root) rat)
+        (->lft-stream root)
+        (%sqrt-rat (numerator rat) (denominator rat)))))
+
 (defmethod sqrt ((number cl:rational))
-  (%sqrt-rat (numerator number) (denominator number)))
+  (sqrt-rat number))
 
 (defun %exp-rat (x)
   (check-type x (cl:rational (1/2) 2))

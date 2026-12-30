@@ -232,19 +232,34 @@ and arguments such as 1/2 and 3 are likely to arise that way."
 (defmethod tan ((theta lft-stream))
   (tan-lft-stream theta))
 
-(defun cos (theta)
+;;; Only rationals and LFT-STREAMs are handled here.  Other numbers use
+;;; the methods in GENERIC-ARITHMETIC.
+
+(defun cos-from-tan-half (theta)
   (let ((tan-half-x (tan (/ theta 2))))
     (funcall (make-bilft -1 0 0 1
                          1 0 0 1) ; => #<BILFT (-xy + 1)/(xy + 1)>
              tan-half-x
              tan-half-x)))
 
-(defun sin (theta)
+(defmethod cos ((theta cl:rational))
+  (cos-from-tan-half theta))
+
+(defmethod cos ((theta lft-stream))
+  (cos-from-tan-half theta))
+
+(defun sin-from-tan-half (theta)
   (let ((tan-half-x (tan (/ theta 2))))
     (funcall (make-bilft 0 1 1 0
                          1 0 0 1) ; => #<BILFT (x + y)/(xy + 1)>
              tan-half-x
              tan-half-x)))
+
+(defmethod sin ((theta cl:rational))
+  (sin-from-tan-half theta))
+
+(defmethod sin ((theta lft-stream))
+  (sin-from-tan-half theta))
 
 (defun atan-rat (y x)
   (cond ((minusp y) (negate (atan-rat (- y) x)))

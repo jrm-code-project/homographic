@@ -20,8 +20,7 @@
                              (:file "arith-tests" :depends-on ("helpers" "package"))
                              (:file "lft-stream-tests" :depends-on ("helpers" "package"))
                  (:file "binary-expression-tests" :depends-on ("helpers" "package"))
-                             (:file "cf-stream-tests" :depends-on ("package"))
-                             (:file "known-bugs-tests" :depends-on ("helpers" "package"))
+                             (:file "cf-stream-tests" :depends-on ("helpers" "package"))
                              (:file "integration-tests"
                               :depends-on ("package" "tests" "arith-tests"
                                            "lft-stream-tests" "binary-expression-tests"

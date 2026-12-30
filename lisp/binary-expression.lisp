@@ -143,9 +143,13 @@ that operand is exhausted."
         ;; consumer (such as LFT-STREAM-TRUNCATE's decimal-digit
         ;; convergence) from ever making progress.
         (->lft-stream value)
-        (multiple-value-bind (digit remainder) (binary-expression-decompose-digit binary-expression)
-          (cons-lft-stream digit
-                           (binary-expression->lft-digit-stream remainder))))))
+        ;; Likewise for an exact infinity, which arises when an exact
+        ;; zero is computed as -1/infinity.
+        (if (exact-infinity? (slot-value binary-expression 'bilft))
+            (infinite-lft-stream)
+            (multiple-value-bind (digit remainder) (binary-expression-decompose-digit binary-expression)
+              (cons-lft-stream digit
+                               (binary-expression->lft-digit-stream remainder)))))))
 
 (defun binary-expression->lft-stream (binary-expression)
   (multiple-value-bind (sign remainder) (binary-expression-decompose-sign binary-expression)

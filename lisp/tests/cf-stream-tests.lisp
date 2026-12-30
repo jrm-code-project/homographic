@@ -209,3 +209,42 @@
                (lft::cons-stream (lft::coefficients->cf-stream '(1 2))
                                   (lft::cons-stream (lft::coefficients->cf-stream '(3 4))
                                                      lft::the-empty-stream)))))))
+
+;;; -------------------------------------------------------------------
+;;; Zero, class preservation, and limits
+;;; -------------------------------------------------------------------
+
+(test zero-cf-stream
+  (is (close-to? 0d0 (guarded-double (lft::cf-stream->lft-stream (->cf-stream 0)))))
+  (is (stringp (guarded (princ-to-string (->cf-stream 0))))))
+
+(test canonicalize-cf-stream-preserves-class
+  (is (of-type? 'cf-stream (lft::canonicalize-cf-stream (->cf-stream 22/7)))))
+
+(defun rationals->stream (rationals)
+  "Return a finite stream of the elements of the list RATIONALS."
+  (if (endp rationals)
+      stream:the-empty-stream
+      (stream:cons-stream (first rationals) (rationals->stream (rest rationals)))))
+
+(defun golden-ratio-approximations (numerator denominator)
+  "Return the infinite stream of ratios of successive Fibonacci numbers."
+  (stream:cons-stream (/ numerator denominator)
+                      (golden-ratio-approximations (+ numerator denominator) numerator)))
+
+(test limit-stream->cf-stream
+  ;; Finite: the last approximation is the limit.
+  (is (= 355/113 (guarded (lft::cf-stream->rational
+                           (lft:limit-stream->cf-stream
+                            (rationals->stream '(3 22/7 333/106 355/113)))))))
+  ;; Coefficients that were already accepted are not repeated when a
+  ;; later pair of approximations agrees on fewer of them.
+  (is (= 333/106 (guarded (lft::cf-stream->rational
+                           (lft:limit-stream->cf-stream
+                            (rationals->stream '(22/7 22/7 3 22/7 333/106)))))))
+  ;; Infinite: every coefficient of the golden ratio is 1.
+  (is (equal '(1 1 1 1 1 1 1 1)
+             (guarded (cf-stream->list
+                       (lft::cf-stream-truncate
+                        (lft:limit-stream->cf-stream (golden-ratio-approximations 1 1))
+                        8))))))

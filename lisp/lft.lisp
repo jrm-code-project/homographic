@@ -349,7 +349,9 @@
 
 (defun evaluate-bilft (a b c d
                        e f g h m-num m-den n-num n-den)
-  "Return lim x->m, y->n (axy + bx + cy + d)/(exy + fx + gy + h)"
+  "Return lim x->m, y->n (axy + bx + cy + d)/(exy + fx + gy + h).
+Return INFINITY if the value is infinite, or if it is 0/0 and the limit
+depends on the direction of approach."
   (check-type a integer)
   (check-type b integer)
   (check-type c integer)
@@ -362,23 +364,36 @@
   (check-type m-den (integer 0 cl:*))
   (check-type n-num integer)
   (check-type n-den (integer 0 cl:*))
-  (let ((result-numerator   (+ (* a m-num n-num) (* b m-num n-den) (* c m-den n-num) (* d m-den n-den)))
-        (result-denominator (+ (* e m-num n-num) (* f m-num n-den) (* g m-den n-num) (* h m-den n-den))))
-    (cond ((not (zerop result-denominator)) (/ result-numerator result-denominator))
-          ((not (zerop result-numerator)) 'infinity)
-          ((= (* a f g h)
-              (* b e g h)
-              (* c e f h)
-              (* d e f g)) (cond ((not (zerop h)) (/ d h))
-                                 ((not (zerop g)) (/ c g))
-                                 ((not (zerop f)) (/ b f))
-                                 ((not (zerop e)) (/ a e))
-                                 ((or (not (zerop a))
-                                      (not (zerop b))
-                                      (not (zerop c))
-                                      (not (zerop d))) 'infinity)
-                                 (t (error 'division-by-zero))))
-          (t 'infinity))))
+  (flet ((numerator-at (x-num x-den y-num y-den)
+           (+ (* a x-num y-num) (* b x-num y-den) (* c x-den y-num) (* d x-den y-den)))
+         (denominator-at (x-num x-den y-num y-den)
+           (+ (* e x-num y-num) (* f x-num y-den) (* g x-den y-num) (* h x-den y-den))))
+    (let ((result-numerator   (numerator-at   m-num m-den n-num n-den))
+          (result-denominator (denominator-at m-num m-den n-num n-den)))
+      (cond ((not (zerop result-denominator)) (/ result-numerator result-denominator))
+            ((not (zerop result-numerator)) 'infinity)
+            (t
+             ;; 0/0.  Move away from M and N by small s and t, in
+             ;; homogeneous coordinates so that this works at infinity.
+             ;; The numerator and the denominator then both have the form
+             ;; (x-term * s) + (y-term * t) + (xy-term * s * t).
+             (let ((dm-num (if (zerop m-den) 0 1))
+                   (dm-den (if (zerop m-den) 1 0))
+                   (dn-num (if (zerop n-den) 0 1))
+                   (dn-den (if (zerop n-den) 1 0)))
+               (let ((num-x  (numerator-at   dm-num dm-den n-num  n-den))
+                     (num-y  (numerator-at   m-num  m-den  dn-num dn-den))
+                     (num-xy (numerator-at   dm-num dm-den dn-num dn-den))
+                     (den-x  (denominator-at dm-num dm-den n-num  n-den))
+                     (den-y  (denominator-at m-num  m-den  dn-num dn-den))
+                     (den-xy (denominator-at dm-num dm-den dn-num dn-den)))
+                 (cond ((not (= (* num-x den-y) (* num-y den-x))) 'infinity)
+                       ((not (zerop den-x)) (/ num-x den-x))
+                       ((not (zerop den-y)) (/ num-y den-y))
+                       ((not (and (zerop num-x) (zerop num-y))) 'infinity)
+                       ((not (zerop den-xy)) (/ num-xy den-xy))
+                       ((not (zerop num-xy)) 'infinity)
+                       (t (error 'division-by-zero))))))))))
 
 ;;;
 ;;; Formatters for lft equations
@@ -1056,6 +1071,24 @@ either error or loop forever making no progress.")
           (g (slot-value object 'g))
           (h (slot-value object 'h)))
       (and (= a b c d) (= e f g h) (not (zerop h)) (/ d h)))))
+
+(defgeneric exact-infinity? (object)
+  (:documentation
+   "True if OBJECT (an LFT or BILFT) is infinite regardless of its free
+variable(s).  This is the counterpart of EXACT-CONSTANT-VALUE for a value
+that is not a rational.")
+  (:method ((object lft))
+    (and (zerop (slot-value object 'c))
+         (zerop (slot-value object 'd))
+         (not (zerop (slot-value object 'b)))))
+  (:method ((object bilft))
+    (and (zerop (slot-value object 'e))
+         (zerop (slot-value object 'f))
+         (zerop (slot-value object 'g))
+         (zerop (slot-value object 'h))
+         (= (slot-value object 'a) (slot-value object 'b)
+            (slot-value object 'c) (slot-value object 'd))
+         (not (zerop (slot-value object 'd))))))
 
 ;;;
 ;;; Workhorse functions

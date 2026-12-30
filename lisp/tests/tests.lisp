@@ -405,3 +405,19 @@
 
 (test all-zero-bilft-terminates
   (is (not (eq :hang (guarded (make-bilft 0 0 0 0 0 0 0 0))))))
+
+;;; -------------------------------------------------------------------
+;;; EVALUATE-BILFT where the value is 0/0
+;;; -------------------------------------------------------------------
+
+(test evaluate-bilft-limits-of-zero-over-zero
+  ;; (x + y)/(x + y + 1) at (infinity, infinity)
+  (is (eql 1 (lft::evaluate-bilft 0 1 1 0  0 1 1 1  1 0 1 0)))
+  ;; (2x + 2y)/(x + y) at (0, 0)
+  (is (eql 2 (lft::evaluate-bilft 0 2 2 0  0 1 1 0  0 1 0 1)))
+  ;; 3xy/xy at (0, 0)
+  (is (eql 3 (lft::evaluate-bilft 3 0 0 0  1 0 0 0  0 1 0 1)))
+  ;; (x - 1)(y + 1)/(x - 1) at (1, 2)
+  (is (eql 3 (lft::evaluate-bilft 1 1 -1 -1  0 1 0 -1  1 1 2 1)))
+  ;; x/y at (0, 0) depends on the direction of approach
+  (is (eq 'lft:infinity (lft::evaluate-bilft 0 1 0 0  0 0 1 0  0 1 0 1))))

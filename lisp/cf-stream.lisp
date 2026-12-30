@@ -17,6 +17,7 @@
   (cond ((empty-stream? cf-stream) the-empty-stream)
         ((or (minusp (stream-car cf-stream))
              (and (zerop (stream-car cf-stream))
+                  (not (empty-stream? (stream-cdr cf-stream)))
                   (minusp (stream-car (stream-cdr cf-stream)))))
          (cons-lft-stream (make-lft -1 0
                                      0 1)
@@ -53,9 +54,9 @@
         ((empty-stream? (stream-cdr cf-stream)) cf-stream)
         ((and (= 1 (stream-car (stream-cdr cf-stream)))
               (empty-stream? (stream-cdr (stream-cdr cf-stream))))
-         (cons-stream (+ (stream-car cf-stream) 1) the-empty-stream))
+         (cons-cf-stream (+ (stream-car cf-stream) 1) the-empty-stream))
         (t
-         (cons-stream (stream-car cf-stream) (canonicalize-cf-stream (stream-cdr cf-stream))))))
+         (cons-cf-stream (stream-car cf-stream) (canonicalize-cf-stream (stream-cdr cf-stream))))))
 
 (defun cf-stream-truncate-delayed (delayed-cf-stream n-elements)
   (if (zerop n-elements)
@@ -152,7 +153,42 @@
   ;; its elements together.
   (stream-fold-right-delayed #'cf-stream-append2-delayed stream-of-streams the-empty-stream))
 
-;; (defun limit-stream->cf-stream (limit-stream)
-;;   (let* ((cfs (stream-map #'->cf-stream limit-stream))
-;;          (prefixes (cons-stream the-empty-stream (stream-map #'cf-stream-prefix cfs (stream-cdr cfs)))))
-;;     (cf-stream-flatten-append (stream-map #'cf-stream-suffix prefixes (stream-cdr prefixes)))))
+(defun cf-stream-drop (cf-stream n-elements)
+  "Return CF-STREAM without its first N-ELEMENTS, or the empty stream if
+it has no more than that."
+  (if (or (zerop n-elements) (empty-stream? cf-stream))
+      cf-stream
+      (cf-stream-drop (stream-cdr cf-stream) (- n-elements 1))))
+
+(defun cf-stream-length (cf-stream)
+  "Return the number of coefficients in the finite CF-STREAM."
+  (let next ((cf-stream cf-stream)
+             (length 0))
+    (if (empty-stream? cf-stream)
+        length
+        (next (stream-cdr cf-stream) (+ length 1)))))
+
+(defun limit-stream->cf-stream (limit-stream)
+  "Return the CF-STREAM of the limit of LIMIT-STREAM, a stream of ever
+better approximations (rationals, floats, or LFT-STREAMs).
+
+A coefficient is accepted when two successive approximations agree on it
+and on all those before it.  That is a heuristic: approximations that
+agree by accident give a wrong coefficient.  If LIMIT-STREAM is finite,
+its last element is taken to be the limit.  If it is infinite and its
+limit is rational, looking for a coefficient past the last one does not
+terminate."
+  (let next ((approximations (stream-map #'->cf-stream limit-stream))
+             (n-accepted 0))
+    (cond ((empty-stream? approximations) the-empty-stream)
+          ((empty-stream? (stream-cdr approximations))
+           (cf-stream-drop (stream-car approximations) n-accepted))
+          (t
+           (let ((accepted (cf-stream-drop
+                            (cf-stream-prefix (stream-car approximations)
+                                              (stream-car (stream-cdr approximations)))
+                            n-accepted)))
+             (cf-stream-append2-delayed
+              accepted
+              (delay (next (stream-cdr approximations)
+                           (+ n-accepted (cf-stream-length accepted))))))))))

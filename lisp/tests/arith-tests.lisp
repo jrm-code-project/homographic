@@ -242,3 +242,27 @@ a double-float within EPSILON of the double-float EXPECTED."
   (is (of-type? 'division-by-zero (guarded (expt 0 (- lft:pi)))))
   (is (eql 0 (guarded (expt 0 lft:pi))))
   (is (eql 1 (guarded (expt 0 (exact-stream 0))))))
+
+;;; -------------------------------------------------------------------
+;;; Domain errors, exact zeros, exact roots, and floats
+;;; -------------------------------------------------------------------
+
+(test acos-of-exact-stream-of-one
+  (is (close-to? 0d0 (guarded-double (acos (exact-stream 1))))))
+
+;;; If these functions are ever extended to return complex numbers, the
+;;; expectation of an error should change; a real answer is always wrong.
+(test out-of-domain-arguments-signal-errors
+  (is (of-type? 'error (guarded-double (sqrt -1))))
+  (is (of-type? 'error (guarded-double (acos 2))))
+  (is (of-type? 'error (guarded-double (asin 3/2))))
+  (is (of-type? 'error (guarded-double (acosh 1/2)))))
+
+(test sin-and-cos-of-floats-return-floats
+  (is (of-type? 'single-float (guarded (sin 0.5))))
+  (is (of-type? 'double-float (guarded (cos 0.5d0)))))
+
+(test square-root-of-perfect-square-is-exact
+  (is (equal "#<LFT-STREAM 2.>" (guarded (princ-to-string (sqrt 4)))))
+  (is (equal "#<LFT-STREAM 0.75>" (guarded (princ-to-string (sqrt 9/16)))))
+  (is (equal "#<LFT-STREAM 0.>" (guarded (princ-to-string (sqrt 0))))))
