@@ -1037,8 +1037,8 @@ depends on the direction of approach."
    "If OBJECT (an LFT or BILFT) already represents an exact constant
 value, regardless of its free variable(s) -- i.e. every numerator
 corner coefficient is equal, and every denominator corner coefficient
-is equal -- return that constant value as a rational. Otherwise return
-NIL.
+is equal, or every numerator coefficient is zero -- return that constant
+value as a rational. Otherwise return NIL.
 
 This degenerate, variable-independent shape arises when
 REFINE-LFT-STREAM/REFINE-LEFT/REFINE-RIGHT substitute x = infinity for
@@ -1057,10 +1057,14 @@ either error or loop forever making no progress.")
           (d (slot-value object 'd)))
       ;; Either x has a zero coefficient above and below, or this is
       ;; the (ax + a)/(cx + c) produced by REFINE-LFT-STREAM.
-      (and (or (and (zerop a) (zerop c))
-               (and (= a b) (= c d)))
-           (not (zerop d))
-           (/ b d))))
+      (if (and (zerop a) (zerop b) (not (minusp d)))
+          ;; C and D are not negative, by canonicalization and the test
+          ;; above, and not both zero, so this is zero for every x.
+          0
+          (and (or (and (zerop a) (zerop c))
+                   (and (= a b) (= c d)))
+               (not (zerop d))
+               (/ b d)))))
   (:method ((object bilft))
     (let ((a (slot-value object 'a))
           (b (slot-value object 'b))
@@ -1070,7 +1074,12 @@ either error or loop forever making no progress.")
           (f (slot-value object 'f))
           (g (slot-value object 'g))
           (h (slot-value object 'h)))
-      (and (= a b c d) (= e f g h) (not (zerop h)) (/ d h)))))
+      (if (and (zerop a) (zerop b) (zerop c) (zerop d)
+               (not (or (minusp e) (minusp f) (minusp g) (minusp h))))
+          ;; An exact zero times something.  The other operand may be
+          ;; irrational, so E, F, G, and H need never become equal.
+          0
+          (and (= a b c d) (= e f g h) (not (zerop h)) (/ d h))))))
 
 (defgeneric exact-infinity? (object)
   (:documentation

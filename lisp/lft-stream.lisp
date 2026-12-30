@@ -63,6 +63,24 @@
 (defmethod multiply2 ((left lft-stream) (right cl:rational))
   (funcall (lft-multiply-by-rat right) left))
 
+;;; A float is taken at its exact value, and the result is an LFT-STREAM.
+;;; DIVIDE2 needs its own method because the default one multiplies by the
+;;; reciprocal, and the reciprocal of a float is rounded.
+(macrolet ((define-float-methods (float-type)
+             `(progn
+                (defmethod add2 ((left ,float-type) (right lft-stream))
+                  (add2 (rational left) right))
+                (defmethod add2 ((left lft-stream) (right ,float-type))
+                  (add2 left (rational right)))
+                (defmethod multiply2 ((left ,float-type) (right lft-stream))
+                  (multiply2 (rational left) right))
+                (defmethod multiply2 ((left lft-stream) (right ,float-type))
+                  (multiply2 left (rational right)))
+                (defmethod divide2 ((left lft-stream) (right ,float-type))
+                  (divide2 left (rational right))))))
+  (define-float-methods single-float)
+  (define-float-methods double-float))
+
 (defmethod negate ((object lft-stream))
   (funcall lft-negate object))
 
@@ -121,6 +139,8 @@ so it is safe to refine an exhausted stream any number of times."
    (lambda () (lft-stream-non-negative-p (refine-lft-stream lft-stream) receive-true receive-false))))
 
 (defun lft-stream-truncate (lft-stream)
+  "Return the integer part of LFT-STREAM and, as a second value, the
+fractional part, which is THE-EMPTY-STREAM if it is known to be zero."
   (lft-truncate
    (stream-car lft-stream)
    (lambda (integer-part fractional-part)
@@ -133,7 +153,11 @@ so it is safe to refine an exhausted stream any number of times."
                          (lambda () (make-instance 'lft-stream
                                                    :car fractional-part
                                                    :delayed-cdr (stream-delayed-cdr lft-stream))))))
-   (lambda () (lft-stream-truncate (refine-lft-stream lft-stream)))))
+   (lambda ()
+     ;; Refining an exact infinity would go on forever.
+     (if (exact-infinity? (stream-car lft-stream))
+         (error 'division-by-zero)
+         (lft-stream-truncate (refine-lft-stream lft-stream))))))
 
 (defun lft-stream-zero-p (lft-stream)
   (lft-zero-p (stream-car lft-stream)

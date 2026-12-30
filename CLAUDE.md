@@ -42,7 +42,7 @@ Layers, in load order (`linear-fractional-transformation.asd` lists explicit per
 2. `lft-stream.lisp`: `LFT-STREAM`, a real number as a lazy infinite composition of LFTs. Also holds the series/continued-fraction expansions for rational arguments (`%exp-rat`, `%log-rat`, `%rat-atan`, `ramanujan-pi-stream`).
 3. `binary-expression.lisp`: `BINARY-EXPRESSION`, a BILFT plus two delayed input streams, used whenever two streams are combined. Also the `%…-lft-stream` functions for stream arguments, built by unfolding infinite expression trees of BILFTs.
 4. `cf-stream.lisp`: `CF-STREAM`, continued-fraction coefficients, convertible to and from `LFT-STREAM`.
-5. `lft-arith.lisp`: user-facing `exp`, `log`, `expt`, trig and hyperbolic functions, and constants such as `pi`. This layer does argument reduction (halving, reciprocals, negation) to get into the domain of the `%`-prefixed kernels, whose `check-type` forms state those domains.
+5. `lft-arith.lisp`: user-facing `exp`, `log`, `expt`, trig and hyperbolic functions, comparison and integer division (`<`, `=`, `max`, `floor`, `mod`, …) of streams, and constants such as `pi`. This layer does argument reduction (halving, reciprocals, negation) to get into the domain of the `%`-prefixed kernels, whose `check-type` forms state those domains.
 
 ### Refine / emit
 
@@ -53,6 +53,7 @@ Everything rests on one loop. A predicate or decomposition on an LFT or BILFT lo
 - Comparing two exactly equal irrational values, or testing one for zero, never terminates. This is inherent to exact real arithmetic.
 - Exact rational values are finite streams. When one is exhausted, refinement substitutes x = ∞ and the LFT or BILFT collapses to a constant. The ordinary sign and range tests cannot resolve that shape, so the code checks `exact-constant-value` first (`lft-truncate` and `lft->double` check inline; `exact-infinity?` covers an infinite constant). New predicates or decompositions need the same check or they can loop forever.
 - `the-empty-stream` is NIL, not an `lft-stream` or `cf-stream`. Check `empty-stream?` before calling methods specialized on those classes.
+- Comparisons test the sign of the difference. They also accept the same (`eq`) object on both sides, so `(= pi pi)` is true, but `(= (sqrt 2) (sqrt 2))` does not terminate.
 - Printing an `lft-stream`, `cf-stream` or `binary-expression` computes its decimal digits, so printing (including in error messages or a debugger) can hang. Binding `lft::*print-lft-stream-as-decimal*` to NIL turns this off for `lft-stream` only.
 
 ## Package pitfalls
@@ -65,6 +66,8 @@ Everything rests on one loop. A predicate or decomposition on an LFT or BILFT lo
 - Constant LFTs such as `lft-identity` use `(if (boundp 'x) x (make-lft …))`. Editing the coefficients has no effect in a running image; restart it.
 
 The test package repeats the shadowing list, so a change in `package.lisp` may need the same change in `tests/package.lisp`.
+
+Combining a float with an `lft-stream` takes the float at its exact value and gives an `lft-stream`. For the sign of a stream use `negative?` or `signum`; `minusp` and `plusp` are the `COMMON-LISP` functions and take only real numbers.
 
 ## Conventions
 

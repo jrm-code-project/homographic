@@ -16,6 +16,106 @@
            number
            number))
 
+(defgeneric negative? (number)
+  (:documentation "True if NUMBER, a real or an LFT-STREAM, is negative.
+Does not terminate for an infinite LFT-STREAM that is exactly zero.")
+  (:method ((number real))
+    (minusp number))
+  (:method ((number lft-stream))
+    (lft-stream-minus-p number (constantly t) (constantly nil))))
+
+;;; Comparison.  Two numbers are compared by the sign of their difference,
+;;; so comparing equal numbers terminates only if both are exact rationals
+;;; or they are the same object.
+
+(macrolet ((define-comparison (name if-same different)
+             "Define NAME on every pairing that involves an LFT-STREAM.
+Return IF-SAME if LEFT and RIGHT are the same object, else evaluate DIFFERENT."
+             `(progn
+                ,@(mapcar (lambda (types)
+                            (destructuring-bind (left-type right-type) types
+                              `(defmethod ,name ((left ,left-type) (right ,right-type))
+                                 (if (eq left right) ,if-same ,different))))
+                          '((lft-stream lft-stream) (lft-stream real) (real lft-stream))))))
+  (define-comparison <2  nil (negative? (- left right)))
+  (define-comparison >2  nil (negative? (- right left)))
+  (define-comparison <=2 t   (not (negative? (- right left))))
+  (define-comparison >=2 t   (not (negative? (- left right))))
+  (define-comparison =2  t   (values (zerop (- left right))))
+  (define-comparison generic-arithmetic::/=2 nil (not (zerop (- left right))))
+  (define-comparison max2 left (if (negative? (- left right)) right left))
+  (define-comparison min2 left (if (negative? (- right left)) right left)))
+
+(defmethod abs ((number lft-stream))
+  (lft-stream-minus-p number #'negate #'identity))
+
+(defmethod signum ((number lft-stream))
+  (lft-stream-minus-p
+   number
+   (constantly -1)
+   (lambda (refined)
+     (lft-stream-plus-p refined (constantly 1) (constantly 0)))))
+
+;;; Integer division.  These are discontinuous, so they do not terminate
+;;; for an infinite LFT-STREAM that lies exactly on a jump.
+
+(defun divide-with-remainder (number divisor divide)
+  "Return the quotient and remainder of NUMBER by DIVISOR.  DIVIDE is the
+one-argument integer division function to apply to their ratio."
+  (when (zerop divisor)
+    (error 'division-by-zero))
+  (multiple-value-bind (quotient remainder) (funcall divide (/ number divisor))
+    (values quotient (* remainder divisor))))
+
+(defun truncate-lft-stream (lft-stream)
+  (multiple-value-bind (integer-part fraction) (lft-stream-truncate lft-stream)
+    (values integer-part (if (empty-stream? fraction) 0 fraction))))
+
+(defun floor-lft-stream (lft-stream)
+  (multiple-value-bind (integer-part fraction) (truncate-lft-stream lft-stream)
+    (if (negative? fraction)
+        (values (- integer-part 1) (+ fraction 1))
+        (values integer-part fraction))))
+
+(defun ceiling-lft-stream (lft-stream)
+  (multiple-value-bind (integer-part fraction) (truncate-lft-stream lft-stream)
+    (if (negative? (negate fraction))
+        (values (+ integer-part 1) (- fraction 1))
+        (values integer-part fraction))))
+
+(defun round-lft-stream (lft-stream)
+  "Round to the nearest integer, or to the even one if LFT-STREAM is an
+exact rational halfway between two integers."
+  (multiple-value-bind (integer-part fraction) (floor-lft-stream (+ lft-stream 1/2))
+    ;; A FRACTION of rational 0 means that LFT-STREAM is exactly halfway.
+    (if (and (eql fraction 0) (oddp integer-part))
+        (values (- integer-part 1) 1/2)
+        (values integer-part (- fraction 1/2)))))
+
+(macrolet ((define-integer-division (name kernel)
+             `(progn
+                (defmethod ,name ((number lft-stream) &optional divisor)
+                  (if (null divisor)
+                      (,kernel number)
+                      (divide-with-remainder number divisor #',name)))
+                (defmethod ,name ((number real) &optional divisor)
+                  (if (typep divisor 'lft-stream)
+                      (divide-with-remainder number divisor #',name)
+                      (call-next-method)))))
+           (define-remainder (name divide)
+             `(progn
+                ,@(mapcar (lambda (types)
+                            (destructuring-bind (number-type divisor-type) types
+                              `(defmethod ,name ((number ,number-type) (divisor ,divisor-type))
+                                 (nth-value 1 (,divide number divisor)))))
+                          '((lft-stream lft-stream) (lft-stream real) (real lft-stream))))))
+  (define-integer-division truncate truncate-lft-stream)
+  (define-integer-division floor    floor-lft-stream)
+  (define-integer-division ceiling  ceiling-lft-stream)
+  (define-integer-division round    round-lft-stream)
+  (define-remainder mod floor)
+  (define-remainder rem truncate))
+
 (defun exp-rat (rat)
   (cond ((minusp rat) (reciprocal (exp-rat (negate rat))))
         ((zerop rat) 1)
@@ -63,11 +163,17 @@
           (t (divide-down (/ rat 2) 1)))))
 
 (defun log-lft-stream (lft-stream)
+  "Return the natural logarithm of a positive LFT-STREAM.  Like LOG-RAT,
+signal DIVISION-BY-ZERO if the argument is an exact zero."
   (labels ((divide-down (lft-stream powers-of-two)
              (lft-stream-greater-than-rat
               lft-stream 2
               (lambda (refined*)
-                (divide-down (/ refined* 2) (+ powers-of-two 1)))
+                ;; The reciprocal of an exact zero.  Halving it forever
+                ;; would not bring it below 2.
+                (if (exact-infinity? (stream-car refined*))
+                    (error 'division-by-zero)
+                    (divide-down (/ refined* 2) (+ powers-of-two 1))))
               (lambda (refined*)
                 (funcall bilft-add
                          (* powers-of-two log2)
@@ -100,18 +206,51 @@
       (log-base number base)
       (log-lft-stream number)))
 
+(defmethod log ((number float) &optional base)
+  (if (typep base 'lft-stream)
+      (log-base (rational number) base)
+      (call-next-method)))
+
+(defun integer-root (n degree)
+  "Return the largest integer whose power DEGREE is at most N, using
+Newton's method from above.  N and DEGREE must be positive integers."
+  (check-type n (integer 1))
+  (check-type degree (integer 1))
+  (let next ((guess (ash 1 (cl:ceiling (integer-length n) degree))))
+    (let ((better (cl:floor (+ (* (- degree 1) guess)
+                               (cl:floor n (cl:expt guess (- degree 1))))
+                            degree)))
+      (if (< better guess)
+          (next better)
+          guess))))
+
+(defun exact-root (rat degree)
+  "Return the root of the positive rational RAT of the given DEGREE if it
+is rational, otherwise NIL."
+  (cond ((= rat 1) 1)
+        ;; The root would have to be less than 2.
+        ((<= (integer-length (max (numerator rat) (denominator rat))) degree) nil)
+        (t (let ((root (/ (integer-root (numerator rat) degree)
+                          (integer-root (denominator rat) degree))))
+             (and (= (cl:expt root degree) rat) root)))))
+
 (defun rat-pow (base exponent)
   "Return BASE, a non-negative rational, raised to the rational EXPONENT.
 The integer part of EXPONENT is handled exactly, so that only a power
-between 0 and 1 has to be approximated."
+between 0 and 1 has to be approximated.  A rational result is an integer
+power or a finite LFT-STREAM, because the decimal digits of an infinite
+stream with a rational value might never settle."
   (check-type base (cl:rational 0 cl:*))
   (check-type exponent (cl:rational cl:* cl:*))
   (cond ((zerop base) (cond ((minusp exponent) (error 'division-by-zero))
                             ((zerop exponent) 1) ;; ?
                             (t 0)))
         ((typep exponent 'integer) (cl:expt base exponent))
-        ((< base 1) (reciprocal (rat-pow (reciprocal base) exponent)))
         ((= base 1) 1)
+        ((exact-root base (denominator exponent))
+         (->lft-stream (cl:expt (exact-root base (denominator exponent))
+                                (numerator exponent))))
+        ((< base 1) (reciprocal (rat-pow (reciprocal base) exponent)))
         (t (multiple-value-bind (integer-part fraction) (floor exponent)
              (* (cl:expt base integer-part)
                 ;; %RAT-POW converges slowly unless BASE is small.
@@ -135,7 +274,9 @@ between 0 and 1 has to be approximated."
   (rat-pow (rational base) exponent))
 
 (defmethod expt ((base lft-stream) (exponent cl:rational))
-  (exp-lft-stream (funcall (lft-multiply-by-rat exponent) (log base))))
+  (if (zerop base)
+      (expt 0 exponent)
+      (exp-lft-stream (funcall (lft-multiply-by-rat exponent) (log base)))))
 
 (defmethod expt ((base lft-stream) (exponent single-float))
   (expt base (rationalize exponent)))
@@ -145,6 +286,14 @@ between 0 and 1 has to be approximated."
 
 (defmethod expt (base (exponent lft-stream))
   (exp-lft-stream (* (log base) exponent)))
+
+(defmethod expt ((base lft-stream) (exponent lft-stream))
+  (if (zerop base)
+      (expt 0 exponent)
+      (call-next-method)))
+
+(defmethod expt ((base float) (exponent lft-stream))
+  (expt (rational base) exponent))
 
 (defmethod expt ((base (eql 0)) (exponent lft-stream))
   (lft-stream-plus-p
@@ -166,8 +315,16 @@ between 0 and 1 has to be approximated."
 (defmethod expt ((base (eql 1)) (exponent lft-stream))
   1)
 
-(defmethod cbrt ((number lft-stream))
-  (expt number 1/3))
+(defgeneric cbrt (number)
+  (:documentation "Return the real cube root of NUMBER as an LFT-STREAM, or as 0.")
+  (:method ((number real))
+    (if (minusp number)
+        (negate (cbrt (- number)))
+        (rat-pow (rational number) 1/3)))
+  (:method ((number lft-stream))
+    (if (negative? number)
+        (negate (cbrt (negate number)))
+        (expt number 1/3))))
 
 (defun sqrt-lft-stream (lft-stream)
   "Return the square root of a non-negative LFT-STREAM.
@@ -272,14 +429,6 @@ and arguments such as 1/2 and 3 are likely to arise that way."
         ((zerop y) 0)
         ((> y x) (- pi/2 (atan-rat x y)))
         (t (%rat-atan (/ y x)))))
-
-(defgeneric negative? (number)
-  (:documentation "True if NUMBER, a rational or an LFT-STREAM, is negative.
-Does not terminate for an infinite LFT-STREAM that is exactly zero.")
-  (:method ((number cl:rational))
-    (minusp number))
-  (:method ((number lft-stream))
-    (lft-stream-minus-p number (constantly t) (constantly nil))))
 
 (defun atan-lft-stream (y x)
   "Return the angle of the point (X, Y).  X and Y are rationals or

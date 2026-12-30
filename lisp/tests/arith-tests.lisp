@@ -187,7 +187,7 @@ a double-float within EPSILON of the double-float EXPECTED."
   (is (approx= (lft::log-base 8 2) 3.0d0)))
 
 ;;; -------------------------------------------------------------------
-;;; square / cbrt (via lft-stream, since there is no rational CBRT method)
+;;; square / cbrt of streams
 ;;; -------------------------------------------------------------------
 
 (test square-general
@@ -318,3 +318,125 @@ a double-float within EPSILON of the double-float EXPECTED."
   (is (close-to? 1.1276259652063807d0 (guarded-double (cosh 1/2))))
   (is (close-to? -0.32151273753163434d0 (guarded-double (tanh -1/3))))
   (is (of-type? 'double-float (sinh 0.5d0))))
+
+;;; -------------------------------------------------------------------
+;;; Logarithm of zero, cube roots, and exact powers
+;;; -------------------------------------------------------------------
+
+(test log-of-exact-zero-stream-signals-error
+  (is (of-type? 'division-by-zero (guarded (log (exact-stream 0)))))
+  (is (of-type? 'division-by-zero (guarded (log (- (exact-stream 1/3) 1/3))))))
+
+(test cbrt-of-all-kinds-of-number
+  (is (close-to? 1.2599210498948732d0 (guarded-double (lft::cbrt 2))))
+  (is (close-to? -1.2599210498948732d0 (guarded-double (lft::cbrt -2))))
+  (is (close-to? 1.2599210498948732d0 (guarded-double (lft::cbrt 2.0))))
+  (is (close-to? -1.4645918875615233d0 (guarded-double (lft::cbrt (- lft:pi)))))
+  (is (close-to? 0d0 (guarded-double (lft::cbrt 0))))
+  (is (close-to? 0d0 (guarded-double (lft::cbrt (exact-stream 0))))))
+
+(test rational-roots-are-exact
+  (is (equal "#<LFT-STREAM 2.>" (guarded (princ-to-string (lft::cbrt 8)))))
+  (is (equal "#<LFT-STREAM -1.5>" (guarded (princ-to-string (lft::cbrt -27/8)))))
+  (is (equal "#<LFT-STREAM 0.25>" (guarded (princ-to-string (expt 8 -2/3)))))
+  (is (eql (cl:expt 10 40) (lft::exact-root (cl:expt 10 120) 3)))
+  (is (null (lft::exact-root (cl:1+ (cl:expt 10 120)) 3)))
+  (dolist (degree '(1 2 3 7))
+    (dotimes (i 200)
+      (let ((root (lft::integer-root (cl:1+ i) degree)))
+        (is (cl:<= (cl:expt root degree) (cl:1+ i) (cl:1- (cl:expt (cl:1+ root) degree))))))))
+
+;;; -------------------------------------------------------------------
+;;; Streams mixed with floats
+;;; -------------------------------------------------------------------
+
+(test stream-arithmetic-with-floats
+  (is (close-to? 3.641592653589793d0 (guarded-double (+ lft:pi 0.5))))
+  (is (close-to? -1.6415926535897931d0 (guarded-double (- 1.5d0 lft:pi))))
+  (is (close-to? 6.283185307179586d0 (guarded-double (* 2.0 lft:pi))))
+  (is (close-to? 0.6366197723675814d0 (guarded-double (/ 2.0 lft:pi))))
+  ;; Exactly pi/3: 1/3.0 must not be rounded on the way.
+  (is (close-to? 1.0471975511965976d0 (guarded-double (/ lft:pi 3.0))))
+  (is (of-type? 'division-by-zero (guarded (/ lft:pi 0.0)))))
+
+(test float-base-with-stream
+  (is (close-to? 8.824977827076287d0 (guarded-double (expt 2.0 lft:pi))))
+  (is (close-to? 0.6055115613982802d0 (guarded-double (log 2.0 lft:pi))))
+  (is (of-type? 'double-float (guarded (log 2d0 10)))))
+
+(test power-of-exact-zero-stream
+  (is (eql 0 (guarded (expt (exact-stream 0) lft:pi))))
+  (is (eql 0 (guarded (expt (exact-stream 0) 1/2)))))
+
+;;; -------------------------------------------------------------------
+;;; Comparison and integer division of streams, checked against doubles
+;;; -------------------------------------------------------------------
+
+(defun comparison-operands ()
+  "Numbers of every supported kind.  Those with equal values are exact, so
+comparing any two of them terminates."
+  (list 0 -2 5/2 2.5 -0.75d0 (exact-stream 0) (exact-stream -2) (exact-stream 5/2)
+        lft:pi (- lft:pi) (sqrt 2)))
+
+(defun involves-stream? (left right)
+  (or (of-type? 'lft-stream left) (of-type? 'lft-stream right)))
+
+(test comparisons-involving-streams
+  ;; Use one list, so that equal irrational operands are the same object.
+  (let ((operands (comparison-operands)))
+    (dolist (left operands)
+      (dolist (right operands)
+        (when (involves-stream? left right)
+          (let ((left-double (to-double left))
+                (right-double (to-double right)))
+            (flet ((agree? (expected actual)
+                     (and (not (eq actual :hang))
+                          (eq (not expected) (not actual)))))
+              (is (agree? (cl:<  left-double right-double) (guarded (<  left right))))
+              (is (agree? (cl:<= left-double right-double) (guarded (<= left right))))
+              (is (agree? (cl:=  left-double right-double) (guarded (=  left right))))
+              (is (agree? (cl:/= left-double right-double) (guarded (/= left right))))
+              (is (agree? (cl:>= left-double right-double) (guarded (>= left right))))
+              (is (agree? (cl:>  left-double right-double) (guarded (>  left right)))))
+            (is (close-to? (cl:max left-double right-double) (guarded-double (max left right))))
+            (is (close-to? (cl:min left-double right-double) (guarded-double (min left right))))))))))
+
+(test comparison-of-stream-with-itself
+  (is (not (null (guarded (= lft:pi lft:pi)))))
+  (is (null (guarded (< lft:pi lft:pi)))))
+
+(test abs-and-signum-of-stream
+  (dolist (number (remove-if #'realp (comparison-operands)))
+    (is (close-to? (cl:abs (to-double number)) (guarded-double (abs number))))
+    (is (close-to? (cl:signum (to-double number)) (guarded-double (signum number))))))
+
+(test integer-division-of-streams
+  (flet ((check (expected-function function number divisor)
+           (multiple-value-bind (expected-quotient expected-remainder)
+               (cl:funcall expected-function (to-double number) (to-double divisor))
+             (destructuring-bind (&optional quotient remainder)
+                 (let ((result (guarded (multiple-value-list
+                                         (cl:funcall function number divisor)))))
+                   (if (listp result) result (list result)))
+               (is (eql expected-quotient quotient))
+               (is (close-to? expected-remainder
+                              (if remainder (guarded-double remainder) remainder)))))))
+    (dolist (number (append (comparison-operands) (list (exact-stream 7/2) (exact-stream -5/2))))
+      (dolist (divisor (list 1 2 -1/2 1.5 (exact-stream -3) (sqrt 3)))
+        (when (involves-stream? number divisor)
+          (check #'cl:floor    #'floor    number divisor)
+          (check #'cl:ceiling  #'ceiling  number divisor)
+          (check #'cl:truncate #'truncate number divisor)
+          (check #'cl:round    #'round    number divisor))))
+    (is (close-to? (cl:mod 22 cl:pi) (guarded-double (mod 22 lft:pi))))
+    (is (close-to? (cl:rem (cl:- cl:pi) 2) (guarded-double (rem (- lft:pi) 2))))
+    (is (eql 3 (guarded (values (floor lft:pi)))))
+    (is (of-type? 'division-by-zero (guarded (floor lft:pi 0))))
+    (is (of-type? 'division-by-zero (guarded (floor lft:pi (exact-stream 0)))))))
+
+(test exact-zero-times-irrational-is-exact-zero
+  (let ((zero (* (exact-stream 0) (sqrt 3))))
+    (is (equal "#<LFT-STREAM 0.>" (guarded (princ-to-string zero))))
+    (is (eql 0 (guarded (values (ceiling zero)))))
+    (is (eql 0 (guarded (signum zero))))
+    (is (not (null (guarded (zerop zero)))))))
