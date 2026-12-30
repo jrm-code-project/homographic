@@ -305,3 +305,29 @@ the result back to an LFT-STREAM."
                            0 0 0 1)))
     (is (close-to? 5.242640687119286d0 (guarded-double (funcall bilft 1/2 (sqrt 2)))))
     (is (close-to? 4.328427124746190d0 (guarded-double (funcall bilft (sqrt 2) 1/2))))))
+
+;;; -------------------------------------------------------------------
+;;; Operands that are constant although their streams go on
+;;; -------------------------------------------------------------------
+
+(test product-with-exact-zero
+  (is (eql 0 (* lft:pi 0)))
+  (is (eql 0 (* 0 lft:pi)))
+  (is (eql 0 (* lft:pi 0.0d0))))
+
+(test constant-operand-with-an-infinite-stream
+  "The first term does not depend on x, so the rest of the stream is moot."
+  (flet ((constant (rational)
+           (cl:funcall (make-lft 0 rational
+                                 0 1)
+                       lft:pi)))
+    (is (stream-approx= (guarded (+ (sqrt 2) (constant 0))) 1.4142135623730951d0))
+    (is (stream-approx= (guarded (+ (constant 13/2) (sqrt 2))) 7.914213562373095d0))
+    (is (stream-approx= (guarded (* (sqrt 2) (constant 13/2))) 9.192388155425117d0))
+    (is (stream-approx= (guarded (/ (sqrt 2) (constant -13/2))) -0.21757131728816848d0))
+    (is (stream-approx= (guarded (+ (constant 1/2) (constant 1/3))) 0.8333333333333334d0))
+    (is (stream-approx= (guarded (/ (sqrt 2) (reciprocal (constant 0)))) 0.0d0))
+    ;; The same thing further down the stream.
+    (is (stream-approx= (guarded (+ (sqrt 2)
+                                    (lft::delay-lft-stream (constant 13/2))))
+                        7.914213562373095d0))))

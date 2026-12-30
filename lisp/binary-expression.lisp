@@ -21,41 +21,59 @@
                  :delayed-left (slot-value arg 'delayed-left)
                  :delayed-right (slot-value arg 'delayed-right)))
 
+(defun call-with-first-term (lft-stream receiver)
+  "Call RECEIVER with the first LFT of LFT-STREAM and a promise for the rest,
+or NIL if there is no more to know.
+
+If the value is already known exactly, there is no more to know even if
+there are more terms, and the LFT is one that is constant for every x,
+including infinity.  Such a stream is empty, or begins with a term like
+(0x + 13)/(0x + 2), which is what multiplying by zero leaves.  That term is
+0/0 at infinity, so a BILFT that absorbed it could never be resolved."
+  (if (empty-stream? lft-stream)
+      (funcall receiver (make-lft 1 1
+                                  0 0)
+               nil)
+      (let* ((lft (stream-car lft-stream))
+             (value (exact-constant-value lft)))
+        (cond (value (funcall receiver
+                              (make-lft (numerator value) (numerator value)
+                                        (denominator value) (denominator value))
+                              nil))
+              ((exact-infinity? lft) (funcall receiver (make-lft 1 1
+                                                                 0 0)
+                                              nil))
+              (t (funcall receiver lft (stream-delayed-cdr lft-stream)))))))
+
 (defun refine-left (binary-expression)
   (let ((delayed-left (slot-value binary-expression 'delayed-left)))
     (if (null delayed-left)
         (error "Attempt to refine-left on empty stream.")
-        (let ((left (force delayed-left)))
-          (make-instance 'binary-expression
-                         :generation (+ (slot-value binary-expression 'generation) 1)
-                         :bilft (compose-bilft-lft-x
-                                 (slot-value binary-expression 'bilft)
-                                 (if (empty-stream? left)
-                                     (make-lft 1 1
-                                               0 0)
-                                     (stream-car left)))
-                         :delayed-left (if (empty-stream? left)
-                                           nil
-                                           (stream-delayed-cdr left))
-                         :delayed-right (slot-value binary-expression 'delayed-right))))))
+        (call-with-first-term
+         (force delayed-left)
+         (lambda (lft rest)
+           (make-instance 'binary-expression
+                          :generation (+ (slot-value binary-expression 'generation) 1)
+                          :bilft (compose-bilft-lft-x
+                                  (slot-value binary-expression 'bilft)
+                                  lft)
+                          :delayed-left rest
+                          :delayed-right (slot-value binary-expression 'delayed-right)))))))
 
 (defun refine-right (binary-expression)
   (let ((delayed-right (slot-value binary-expression 'delayed-right)))
     (if (null delayed-right)
         (error "Attempt to refine-right on empty stream.")
-        (let ((right (force delayed-right)))
-          (make-instance 'binary-expression
-                         :generation (+ (slot-value binary-expression 'generation) 1)
-                         :bilft (compose-bilft-lft-y
-                                 (slot-value binary-expression 'bilft)
-                                 (if (empty-stream? right)
-                                     (make-lft 1 1
-                                               0 0)
-                                     (stream-car right)))
-                         :delayed-left (slot-value binary-expression 'delayed-left)
-                         :delayed-right (if (empty-stream? right)
-                                            nil
-                                            (stream-delayed-cdr right)))))))
+        (call-with-first-term
+         (force delayed-right)
+         (lambda (lft rest)
+           (make-instance 'binary-expression
+                          :generation (+ (slot-value binary-expression 'generation) 1)
+                          :bilft (compose-bilft-lft-y
+                                  (slot-value binary-expression 'bilft)
+                                  lft)
+                          :delayed-left (slot-value binary-expression 'delayed-left)
+                          :delayed-right rest))))))
 
 (defun refine-fairly (binary-expression)
   (if (zerop (mod (slot-value binary-expression 'generation) 2))
@@ -214,36 +232,42 @@ the result, or be an infinite regress that is meant to be examined late."
      cl:stream)))
 
 (defmethod funcall-bilft (bilft (x lft-stream) (y lft-stream))
-  (binary-expression->lft-stream
-   (make-instance 'binary-expression
-                  :generation 0
-                  :bilft (compose-bilft-lft-x
-                          (compose-bilft-lft-y
-                           bilft
-                           (stream-car y))
-                          (stream-car x))
-                  :delayed-left (stream-delayed-cdr x)
-                  :delayed-right (stream-delayed-cdr y))))
+  (call-with-first-term
+   x
+   (lambda (x-lft x-rest)
+     (call-with-first-term
+      y
+      (lambda (y-lft y-rest)
+        (binary-expression->lft-stream
+         (make-instance 'binary-expression
+                        :generation 0
+                        :bilft (compose-bilft-lft-x
+                                (compose-bilft-lft-y bilft y-lft)
+                                x-lft)
+                        :delayed-left x-rest
+                        :delayed-right y-rest)))))))
 
 (defmethod funcall-bilft (bilft (x lft-stream) (y promise))
-  (binary-expression->lft-stream
-   (make-instance 'binary-expression
-                  :generation 0
-                  :bilft (compose-bilft-lft-x
-                          bilft
-                          (stream-car x))
-                  :delayed-left (stream-delayed-cdr x)
-                  :delayed-right y)))
+  (call-with-first-term
+   x
+   (lambda (x-lft x-rest)
+     (binary-expression->lft-stream
+      (make-instance 'binary-expression
+                     :generation 0
+                     :bilft (compose-bilft-lft-x bilft x-lft)
+                     :delayed-left x-rest
+                     :delayed-right y)))))
 
 (defmethod funcall-bilft (bilft (x promise) (y lft-stream))
-  (binary-expression->lft-stream
-   (make-instance 'binary-expression
-                  :generation 0
-                  :bilft (compose-bilft-lft-y
-                          bilft
-                          (stream-car y))
-                  :delayed-left x
-                  :delayed-right (stream-delayed-cdr y))))
+  (call-with-first-term
+   y
+   (lambda (y-lft y-rest)
+     (binary-expression->lft-stream
+      (make-instance 'binary-expression
+                     :generation 0
+                     :bilft (compose-bilft-lft-y bilft y-lft)
+                     :delayed-left x
+                     :delayed-right y-rest)))))
 
 (defun bilft-substitute-x (bilft numerator denominator)
   "Return the LFT in y that results from substituting x =

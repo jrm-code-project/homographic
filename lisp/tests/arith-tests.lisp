@@ -622,3 +622,12 @@ pi, the multiples of which are subtracted."
   (is (close-to? 69315.81666828320d0 (guarded-double (log (cl:* 3 (cl:expt 2 100000))))))
   (is (close-to? -69315.81666828320d0
                  (guarded-double (log (cl:/ 1 (cl:* 3 (cl:expt 2 100000))))))))
+
+(test print-all-the-digits-of-a-huge-number
+  "Subtracting a multiple of log(2) gives the same digits as the kernel, all
+870 of them before the decimal point and 20 after it."
+  (let ((digits (let ((lft::*exp-rat-limit* 1000))
+                  (guarded (decimal-digits (exp 2001) 20)))))
+    (is (stringp digits))
+    (is (eql 870 (and (stringp digits) (position #\. digits))))
+    (is (equal digits (guarded (decimal-digits (lft::%exp-rat 2001) 20))))))

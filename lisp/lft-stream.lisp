@@ -58,10 +58,12 @@
   (funcall (lft-add-rat right) left))
 
 (defmethod multiply2 ((left cl:rational) (right lft-stream))
-  (funcall (lft-multiply-by-rat left) right))
+  (if (zerop left)
+      0
+      (funcall (lft-multiply-by-rat left) right)))
 
 (defmethod multiply2 ((left lft-stream) (right cl:rational))
-  (funcall (lft-multiply-by-rat right) left))
+  (multiply2 right left))
 
 ;;; A float is taken at its exact value, and the result is an LFT-STREAM.
 ;;; DIVIDE2 needs its own method because the default one multiplies by the
@@ -102,6 +104,55 @@ so it is safe to refine an exhausted stream any number of times."
         (make-instance 'lft-stream
                        :car (funcall (stream-car lft-stream) (stream-car tail))
                        :delayed-cdr (stream-delayed-cdr tail)))))
+
+(defun lft-precision (lft)
+  "Return an integer K such that the values of LFT, for x in [0, infinity],
+are within 2^-K of each other, or NIL if they are unbounded as far as can be
+seen from the signs of the coefficients.  LFT must not be constant."
+  (let ((a (slot-value lft 'a))
+        (b (slot-value lft 'b))
+        (c (slot-value lft 'c))
+        (d (slot-value lft 'd)))
+    (and (plusp c)
+         (plusp d)
+         ;; The values lie between a/c and b/d.
+         (cl:- (cl:+ (integer-length c) (integer-length d))
+               2
+               (integer-length (cl:- (cl:* a d) (cl:* b c)))))))
+
+(defun refine-lft-stream-times (lft-stream count)
+  "Absorb the next COUNT terms of LFT-STREAM into its first term."
+  (if (cl:zerop count)
+      lft-stream
+      (refine-lft-stream-times (refine-lft-stream lft-stream) (cl:- count 1))))
+
+(defun refine-to-precision (lft-stream n-bits)
+  "Refine LFT-STREAM until its value is known to within 2^-N-BITS, or is an
+exact constant or infinity.
+
+Finding the precision takes longer than absorbing a term, so do not do it
+after each one.  Absorb most of the terms that seem to be needed, judging by
+the progress so far, but no more than twice as many as the last time."
+  (let next ((lft-stream lft-stream)
+             (count 1)
+             (previous nil))
+    (let ((lft (stream-car lft-stream)))
+      (if (or (exact-constant-value lft)
+              (exact-infinity? lft))
+          lft-stream
+          (let ((precision (lft-precision lft)))
+            (cond ((null precision)
+                   (next (refine-lft-stream lft-stream) 1 nil))
+                  ((cl:>= precision n-bits) lft-stream)
+                  (t (let* ((gain (if previous (cl:- precision previous) 0))
+                            (estimate (if (plusp gain)
+                                          (cl:floor (cl:* 3 count (cl:- n-bits precision))
+                                                    (cl:* 4 gain))
+                                          1))
+                            (count* (cl:max 1 (cl:min estimate (cl:* 2 count)))))
+                       (next (refine-lft-stream-times lft-stream count*)
+                             count*
+                             precision)))))))))
 
 (defun lft-stream-greater-than-rat (lft-stream rat receive-true receive-false)
   (lft-greater-than-rat
@@ -162,6 +213,15 @@ it to choose between methods that are both valid from LOW to HIGH."
    (lambda () (funcall receive-false lft-stream))
    (lambda () (lft-stream-non-negative-p (refine-lft-stream lft-stream) receive-true receive-false))))
 
+(defun huge-integer-part? (lft)
+  "True if the values of LFT at both ends of its range are finite, and one
+has an integer part of more than about 100 bits."
+  (let ((left (ratio-exponent (abs (slot-value lft 'a)) (abs (slot-value lft 'c))))
+        (right (ratio-exponent (abs (slot-value lft 'b)) (abs (slot-value lft 'd)))))
+    (and left
+         right
+         (cl:> (cl:max left right) 100))))
+
 (defun lft-stream-truncate (lft-stream)
   "Return the integer part of LFT-STREAM and, as a second value, the
 fractional part, which is THE-EMPTY-STREAM if it is known to be zero."
@@ -181,7 +241,15 @@ fractional part, which is THE-EMPTY-STREAM if it is known to be zero."
      ;; Refining an exact infinity would go on forever.
      (if (exact-infinity? (stream-car lft-stream))
          (error 'division-by-zero)
-         (lft-stream-truncate (refine-lft-stream lft-stream))))))
+         (let ((refined (refine-lft-stream lft-stream)))
+           (lft-stream-truncate
+            ;; The integer part cannot be known before the value is known to
+            ;; within 1.  Computing a huge integer after each term, only to
+            ;; find that it is not settled yet, would take most of the time.
+            ;; A small one takes less time than finding the precision does.
+            (if (huge-integer-part? (stream-car refined))
+                (refine-to-precision refined 0)
+                refined)))))))
 
 (defun lft-stream-zero-p (lft-stream)
   (lft-zero-p (stream-car lft-stream)
@@ -657,23 +725,16 @@ to emit a digit needs these.")
 2^-N-BITS, and with the refined stream.  The approximation is exact if
 LFT-STREAM is known to be rational.  Signal DIVISION-BY-ZERO if it is
 infinite."
-  (let* ((lft (stream-car lft-stream))
-         (value (exact-constant-value lft))
-         (scale (ash 1 (+ n-bits 1))))
-    (if value
-        (funcall receiver value lft-stream)
-        (let ((a (slot-value lft 'a))
-              (b (slot-value lft 'b))
-              (c (slot-value lft 'c))
-              (d (slot-value lft 'd)))
-          (cond ((exact-infinity? lft) (error 'division-by-zero))
-                ;; The value lies between a/c and b/d.
-                ((and (plusp c)
-                      (plusp d)
-                      (< (* (abs (- (* a d) (* b c))) scale) (* c d)))
-                 (funcall receiver (/ (round (* b scale) d) scale) lft-stream))
-                (t (call-with-approximation (refine-lft-stream lft-stream)
-                                            n-bits receiver)))))))
+  (let* ((refined (refine-to-precision lft-stream (+ n-bits 1)))
+         (lft (stream-car refined))
+         (value (exact-constant-value lft)))
+    (cond (value (funcall receiver value refined))
+          ((exact-infinity? lft) (error 'division-by-zero))
+          (t (let ((scale (ash 1 (+ n-bits 1))))
+               ;; The value lies between a/c and b/d.
+               (funcall receiver
+                        (/ (round (* (slot-value lft 'b) scale) (slot-value lft 'd)) scale)
+                        refined))))))
 
 (defun bounded-lft-stream (low high thunk)
   "Return the value of THUNK, an LFT-STREAM known to lie between the

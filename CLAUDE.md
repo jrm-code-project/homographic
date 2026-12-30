@@ -50,10 +50,13 @@ Everything rests on one loop. A predicate or decomposition on an LFT or BILFT lo
 
 Output is emitted as digit LFTs of any number of bits (`lft-digit`). `try-decompose-digit` works out from the corners of the range how many bits are already determined and emits them all at once, but it never asks for more input in order to make a digit bigger: `%sqrt-lft-stream` consumes its own output, and the split-argument remainders must not be forced early. Huge and tiny values are emitted as a power of two first (`try-decompose-scale`), which cancels out of the coefficients.
 
+With large coefficients, deciding whether to refine can cost more than refining. Compare fractions with `products<`, which looks at the leading bits first, and use `refine-to-precision` rather than a full-size test after every term.
+
 ### Termination
 
 - Comparing two exactly equal irrational values, or testing one for zero, never terminates. This is inherent to exact real arithmetic.
 - Exact rational values are finite streams. When one is exhausted, refinement substitutes x = ∞ and the LFT or BILFT collapses to a constant. The ordinary sign and range tests cannot resolve that shape, so the code checks `exact-constant-value` first (`lft-truncate` and `lft->double` check inline; `exact-infinity?` covers an infinite constant). New predicates or decompositions need the same check or they can loop forever.
+- A stream can also be constant although it has infinitely many terms, because its first LFT ignores x, for example (0x + 13)/(0x + 2). A BILFT must not absorb such a term as it is (it is 0/0 at infinity); `call-with-first-term` handles it.
 - `the-empty-stream` is NIL, not an `lft-stream` or `cf-stream`. Check `empty-stream?` before calling methods specialized on those classes.
 - Comparisons test the sign of the difference. They also accept the same (`eq`) object on both sides, so `(= pi pi)` is true, but `(= (sqrt 2) (sqrt 2))` does not terminate.
 - To choose between methods whose domains overlap, use `lft-stream-split` with two limits, not a comparison with one number, which hangs if an irrational computation lands exactly on it.

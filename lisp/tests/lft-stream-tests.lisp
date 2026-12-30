@@ -344,3 +344,12 @@ a double-float within EPSILON of the double-float EXPECTED."
         (dolist (y '(0 1/7 9 infinity))
           (is (eql (cl:funcall bilft x y)
                    (cl:funcall digit (cl:funcall factor x y)))))))))
+
+(test refine-to-precision
+  (dolist (n-bits '(0 1 30 500))
+    (let ((lft (lft::stream-car (guarded (lft::refine-to-precision lft:pi n-bits)))))
+      (is-true (cl:<= (cl:abs (cl:- (cl:funcall lft 0) (cl:funcall lft 'infinity)))
+                      (cl:expt 2 (cl:- n-bits))))))
+  ;; It stops at an exact value.
+  (is (= 22/7 (lft::exact-constant-value
+               (lft::stream-car (guarded (lft::refine-to-precision (exact-stream 22/7) 500)))))))

@@ -12,20 +12,63 @@
                  2x2-matrix-multiply 2x2-matrix-tame-inverse
                  2mx2t-multiply 2tx2m-multiply-x 2tx2m-multiply-y))
 
+(defun leading-products< (a d b c)
+  "Compare A D with B C, all positive and with at least 30 bits, by their
+leading bits.  Return :LESS or :NOT-LESS, or NIL if that does not decide it."
+  (declare (type (integer 1) a b c d))
+  (flet ((leading (integer)
+           (the (unsigned-byte 30) (ash integer (cl:- 30 (integer-length integer))))))
+    ;; An integer is at least LEADING, and less than LEADING + 1, times a
+    ;; power of 2.
+    (let ((a* (leading a))
+          (b* (leading b))
+          (c* (leading c))
+          (d* (leading d))
+          (exponent (cl:- (cl:+ (integer-length a) (integer-length d))
+                          (cl:+ (integer-length b) (integer-length c)))))
+      (declare (type (unsigned-byte 30) a* b* c* d*))
+      ;; The products of the leading parts are within a factor of 4.
+      (cond ((cl:> exponent 2) :not-less)
+            ((cl:< exponent -2) :less)
+            (t (let ((left-shift (cl:max exponent 0))
+                     (right-shift (cl:max (cl:- exponent) 0)))
+                 (cond ((cl:<= (ash (cl:* (cl:+ a* 1) (cl:+ d* 1)) left-shift)
+                               (ash (cl:* b* c*) right-shift))
+                        :less)
+                       ((cl:>= (ash (cl:* a* d*) left-shift)
+                               (ash (cl:* (cl:+ b* 1) (cl:+ c* 1)) right-shift))
+                        :not-less)
+                       (t nil))))))))
+
+(defun products< (a d b c)
+  "True if A D < B C.  Huge integers are not multiplied unless their leading
+bits leave it undecided, which is rare."
+  (declare (type integer a b c d))
+  (flet ((exact () (cl:< (cl:* a d) (cl:* b c))))
+    (if (and (typep a 'fixnum) (typep b 'fixnum) (typep c 'fixnum) (typep d 'fixnum))
+        (exact)
+        (if (and (cl:>= a #x20000000) (cl:>= b #x20000000)
+                 (cl:>= c #x20000000) (cl:>= d #x20000000))
+            (ecase (leading-products< a d b c)
+              (:less t)
+              (:not-less nil)
+              ((nil) (exact)))
+            (exact)))))
+
 (defun 2x1v< (a
               b
 
               c
               d)
   "Returns T if a/b < c/d.  Note: B and D must be positive."
-  (cl:< (cl:* a d) (cl:* b c)))
+  (products< a d b c))
 
 (define-compiler-macro 2x1v< (a
                               b
 
                               c
                               d)
-  `(cl:< (cl:* ,a ,d) (cl:* ,b ,c)))
+  `(products< ,a ,d ,b ,c))
 
 (defun 2x2m<2x1v (a b
                   c d

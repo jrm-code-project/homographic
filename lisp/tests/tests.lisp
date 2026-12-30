@@ -22,6 +22,27 @@
   (is-false (lft::2x1v< 3 4 1 2))   ; 3/4 < 1/2 is false
   (is-false (lft::2x1v< 1 2 1 2)))  ; equal, not strictly less
 
+(test products<
+  "The comparison by leading bits agrees with the exact one, including for
+products that are equal or differ only in the last place."
+  (let ((state (sb-ext:seed-random-state 42)))
+    (flet ((check (a d b c)
+             (eq (cl:< (cl:* a d) (cl:* b c))
+                 (lft::products< a d b c)))
+           (pick ()
+             (cl:* (if (cl:zerop (cl:random 4 state)) -1 1)
+                   (cl:random (ash 1 (cl:+ 1 (cl:random 200 state))) state))))
+      (is-true (every (lambda (ignored)
+                        (declare (ignore ignored))
+                        (let ((a (pick)) (b (pick)) (c (pick)) (d (pick)))
+                          (and (check a d b c)
+                               (check a d a d)
+                               (check a d d a)
+                               (check (cl:* a c) d a (cl:* c d))
+                               (check (cl:+ (cl:* a c) 1) d a (cl:* c d))
+                               (check (cl:- (cl:* a c) 1) d a (cl:* c d)))))
+                      (make-list 5000))))))
+
 (test 2x2m<2x1v
   ;; both 1/1 and 2/1 are less than 5/1
   (is-true  (lft::2x2m<2x1v 1 2 1 1 5 1))
